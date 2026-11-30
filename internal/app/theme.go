@@ -755,6 +755,20 @@ func pageStyleWith(dark bool, cfg *prefs.StyleConfig) editor.Page {
 	if col, ok := styleColor(pal.BoldText); ok {
 		p.BoldText = col
 	}
+
+	if col, ok := styleColor(pal.H1Text); ok {
+	    p.H1Text = col
+	}
+	if col, ok := styleColor(pal.H2Text); ok {
+	    p.H2Text = col
+	}
+	if col, ok := styleColor(pal.H3Text); ok {
+	    p.H3Text = col
+	}
+	if col, ok := styleColor(pal.ItalicText); ok {
+	    p.ItalicText = col
+	}
+
 	if col, ok := styleColor(pal.Accent); ok {
 		p.Marker = col
 		p.CodeHover = col

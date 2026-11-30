@@ -261,9 +261,10 @@ func darkStop(hex string, intensity float64) string {
 			hi = mid
 		}
 	}
-	cr, cg, cb := fromHSL(h/360, ds, lo)
-	const br, bg, bb = 34.0 / 255, 35.0 / 255, 39.0 / 255
-	f := 0.12 + 0.88*clamp01(intensity)
+	cr, cg, cb := fromHSL(h/360, ds, (lo+hi)/2)
+
+	const br, bg, bb = 14.0 / 255, 15.0 / 255, 21.0 / 255
+	f := 0.08 + 0.35*clamp01(intensity)
 	return HexOf(br+(cr-br)*f, bg+(cg-bg)*f, bb+(cb-bb)*f)
 }
 

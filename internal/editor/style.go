@@ -69,13 +69,18 @@ type Page struct {
 	TableAlign        string
 	TableHeaderAlign  string
 	TableHeaderWeight int
-	HeadingText       ui.Color
 	BoldText          ui.Color
 	TableHeaderText   ui.Color
 	TableStripe       ui.Color
 	HighlightDefault  ui.Color
 	InlineTexFill     ui.Color
 	TexBlockFill      ui.Color
+	HeadingText       ui.Color // fallback for all headings
+	H1Text            ui.Color
+	H2Text            ui.Color
+	H3Text            ui.Color
+	
+	ItalicText        ui.Color
 }
 
 // WhiteboardStyle holds the Excalidraw-inspired light/dark adaptive design
@@ -177,6 +182,11 @@ func pageOf(p Page, t *ui.Theme) Page {
 	set(&p.TagFill, t.Accent.Alpha(.1))
 	set(&p.Scrim, ui.RGBA(0, 0, 0, .45))
 	set(&p.OnScrim, ui.RGBA(255, 255, 255, 1))
+	set(&p.HeadingText, t.Text)
+    set(&p.H1Text, p.HeadingText)
+    set(&p.H2Text, p.HeadingText)
+    set(&p.H3Text, p.HeadingText)
+    set(&p.ItalicText, t.TextMuted)
 	if p.Covers == nil {
 		p.Covers = map[string][2]ui.Color{}
 		for i, name := range document.CoverGradients {
@@ -351,6 +361,10 @@ func samePage(a, b Page) bool {
 		a.TableHeaderAlign == b.TableHeaderAlign &&
 		a.TableHeaderWeight == b.TableHeaderWeight &&
 		a.HeadingText == b.HeadingText &&
+		a.H1Text == b.H1Text &&
+		a.H2Text == b.H2Text &&
+		a.H3Text == b.H3Text &&
+		a.ItalicText == b.ItalicText &&
 		a.BoldText == b.BoldText &&
 		a.TableHeaderText == b.TableHeaderText &&
 		a.TableStripe == b.TableStripe &&

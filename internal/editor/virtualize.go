@@ -741,10 +741,34 @@ func (e *Editor) blockSpans(b *document.Block, font ui.Font, header bool, theme 
 				span.BaselineShift = -font.Size * .18
 			}
 		}
-		if b.Kind == "heading" && pg.HeadingText != (ui.Color{}) {
-			span.Color, span.DecorationColor = pg.HeadingText, pg.HeadingText
+
+		if b.Kind == "heading" {
+		    headingColor := pg.HeadingText
+		
+		    switch b.Level {
+		    case 1:
+		        if pg.H1Text != (ui.Color{}) {
+		            headingColor = pg.H1Text
+		        }
+		    case 2:
+		        if pg.H2Text != (ui.Color{}) {
+		            headingColor = pg.H2Text
+		        }
+		    case 3:
+		        if pg.H3Text != (ui.Color{}) {
+		            headingColor = pg.H3Text
+		        }
+		    }
+		
+		    if headingColor != (ui.Color{}) {
+		        span.Color, span.DecorationColor = headingColor, headingColor
+		    }
 		} else if header && pg.TableHeaderText != (ui.Color{}) {
-			span.Color, span.DecorationColor = pg.TableHeaderText, pg.TableHeaderText
+		    span.Color, span.DecorationColor = pg.TableHeaderText, pg.TableHeaderText
+		}
+
+		if style.Italic && pg.ItalicText != (ui.Color{}) {
+    		span.Color, span.DecorationColor = pg.ItalicText, pg.ItalicText
 		}
 		if style.Bold {
 			span.Weight = max(e.boldWeight(), font.Weight)
