@@ -1491,6 +1491,11 @@ var en = map[string]string{
 	"保存对「%s」等 %d 篇文档的修改吗？": "Save changes to “%s” and %d other documents?",
 	"已关闭自动保存，如果不保存，未保存的修改将会丢失。": "Autosave is turned off. Unsaved changes will be lost if you don't save them.",
 
+	// Markdown line endings
+	"换行符": "Line Endings",
+	"自动":  "Auto",
+	"保存 Markdown 时统一全文换行符；自动模式沿用原文件风格，新建文档默认 LF。": "Keep Markdown line endings consistent on save. Auto preserves each file's existing style and uses LF for new files.",
+
 	// Mind map context menus, focus branch & export
 	"在文档中编辑":         "Edit in Document",
 	"聚焦此分支":          "Focus Branch",
@@ -2508,6 +2513,13 @@ var en = map[string]string{
 	"%s · 第 %d / %d 页":     "%s · Page %d of %d",
 	"%s · 共 %d 页":          "%s · %d pages",
 	"上次启动时恢复文档发生异常，已跳过自动恢复。": "Previous launch crashed while restoring the last document; automatic restore was skipped.",
+
+	// Document minimap
+	"文档小地图":   "Document minimap",
+	"文档小地图导航": "Document minimap navigation",
+	"显示文档小地图": "Show Document Minimap",
+	"隐藏文档小地图": "Hide Document Minimap",
+	"在编辑器右侧显示整篇文档的缩略图与当前阅读位置；点击或拖动可快速跳转。": "Show a scaled overview of the document and your place at the editor's right edge; click or drag to jump.",
 
 	// Outline layout & appearance
 	"目录行高":   "Outline row height",

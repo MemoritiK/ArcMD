@@ -284,7 +284,7 @@ func (a *App) checkDisk() {
 // scrolled to.
 func (a *App) replaceDoc(text string) {
 	old := a.doc
-	d := openDocument(old.space, old.rel, text, old.source)
+	d := a.openDoc(old.space, old.rel, text, old.source)
 	if old.isWhiteboard() && d.isWhiteboard() {
 		d.board.PreserveViewport(old.board)
 		d.boardReadOnly = old.boardReadOnly
@@ -379,16 +379,16 @@ func (a *App) conflictBarFor(c *ui.Context, d *document) {
 		ui.Icon(c, iconAlert).FontSize(15).TextColor(t.Warning)
 		ui.Text(c, msg).Grow(1).MinWidth(0)
 		if d.conflict && !d.missing && !d.isWhiteboard() && !d.isDatabase() {
-			if ui.Button(c.Key("merge3"), i18n.T("三栏合并…")).Clicked() {
+			if a.button(c, "merge3", i18n.T("三栏合并…"), sbtnSecondary, false).Clicked() {
 				a.activateDocument(d)
 				a.openMergeForDiskConflict(d)
 			}
 		}
-		if ui.Button(c.Key("theirs"), theirs).Clicked() {
+		if a.button(c, "theirs", theirs, sbtnSecondary, false).Clicked() {
 			a.activateDocument(d)
 			a.useDisk()
 		}
-		if ui.PrimaryButton(c.Key("mine"), mine).Clicked() {
+		if a.button(c, "mine", mine, sbtnPrimary, false).Clicked() {
 			a.activateDocument(d)
 			a.keepMine()
 		}

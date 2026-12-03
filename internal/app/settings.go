@@ -147,11 +147,7 @@ func (a *App) settingsView(c *ui.Context) {
 	}
 
 	ui.DialogBase(c.Key("settings"), &a.settingsOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.Transparent).
-			Material(uiglass.Blur{Radius: 4}).
-			Draw(func(pt *ui.Painter, r ui.Rect) {
-				pt.Fill(r, pal.backdrop, 0)
-			})
+		styleModalBackdrop(backdrop, t, a.look)
 
 		panel.Size(modalW, modalH).Radius(modalRadius).Background(pal.shellBg).
 			Shadow(0, 24, 64, -12, pal.shadow).
@@ -164,11 +160,7 @@ func (a *App) settingsView(c *ui.Context) {
 				}
 				pt.Stroke(r, pal.shellBorder, modalRadius, 1)
 			}).
-			Transition(ui.ElementTransition{
-				Duration: 120 * time.Millisecond,
-				Colors:   true,
-				Enter:    &ui.Motion{Opacity: 0.92, Scale: 0.97, Y: 6},
-			})
+			Transition(modalTransition)
 
 		panel.Children(func() {
 			ui.Row(c.Key("settings-body")).Fill().Gap(0).AlignItems(ui.Stretch).Children(func() {
@@ -490,7 +482,7 @@ func settingsBtn(c *ui.Context, pal settingsLook, key, label string, variant int
 }
 
 // settingsMenuBtn renders a sculpted tactile dropdown trigger matching sbtnSecondary.
-func settingsMenuBtn(c *ui.Context, pal settingsLook, key, label string, build func(m *ui.Menu)) ui.Element {
+func (a *App) settingsMenuBtn(c *ui.Context, pal settingsLook, key, label string, build func(m *ui.Menu)) ui.Element {
 	const r float32 = 8.5
 	b := ui.ButtonBase(c.Key(key)).Height(32).Padding(0, 10, 0, 12).Radius(r).Center().
 		Focusable().Role(ui.RoleButton).Label(label).Cursor(ui.CursorPointer).Shrink(0)
@@ -524,8 +516,7 @@ func settingsMenuBtn(c *ui.Context, pal settingsLook, key, label string, build f
 			ui.Icon(c, iconChevronDown).FontSize(13).TextColor(pal.muted)
 		})
 	})
-	b.Menu(build)
-	return b
+	return a.menuButton(c, b, build)
 }
 
 // settingsInputStyle gives Settings text inputs a crisp white/recessed surface
@@ -779,6 +770,8 @@ func (a *App) settingsGeneral(c *ui.Context, pal settingsLook) {
 		a.toggleAutosave()
 	}
 	settingsDivider(c, pal)
+	a.lineEndingRow(c, pal)
+	settingsDivider(c, pal)
 	settingsToggleRow(c, pal, "typewriter", i18n.T("打字机滚动"), i18n.T("正在写的一行始终停在页面中间。"), &a.prefs.Typewriter, a.savePrefs)
 	settingsDivider(c, pal)
 	settingsToggleRow(c, pal, "draw-annotations", i18n.T("打开文档时画出手绘标注"), i18n.T("页面上的标注依次画出来；减弱动态效果时直接显示。"), &a.prefs.DrawAnnotations, a.savePrefs)
@@ -814,6 +807,28 @@ func (a *App) settingsGeneral(c *ui.Context, pal settingsLook) {
 		[]float32{0, 320, 480, 640}, &a.prefs.ImageMaxHeight, &a.imageMaxHBuf, &a.imageMaxHSynced)
 
 	a.settingsUpdates(c, pal)
+}
+
+func (a *App) lineEndingRow(c *ui.Context, pal settingsLook) {
+	at := 0
+	for i, v := range prefs.LineEndings {
+		if v == a.prefs.LineEnding {
+			at = i
+			break
+		}
+	}
+	ui.Row(c.Key("line-ending")).Padding(14, 0).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2.5).Children(func() {
+			ui.Text(c, i18n.T("换行符")).FontSize(13.5).FontWeight(500).TextColor(pal.text)
+			ui.Text(c, i18n.T("保存 Markdown 时统一全文换行符；自动模式沿用原文件风格，新建文档默认 LF。")).FontSize(12).LineHeight(1.45).TextColor(pal.muted)
+		})
+		before := at
+		settingsSegmented(c, pal, "choice", i18n.T("换行符"), &at, i18n.T("自动"), "LF", "CRLF")
+		if at != before {
+			a.prefs.LineEnding = prefs.LineEndings[at]
+			a.savePrefs()
+		}
+	})
 }
 
 func formatHeightSetting(h float32) string {
@@ -1048,6 +1063,10 @@ func (a *App) settingsAppearance(c *ui.Context, pal settingsLook) {
 	settingsDivider(c, pal)
 	choice("outline-position", i18n.T("目录位置"), prefs.OutlinePositions, []string{i18n.T("左侧"), i18n.T("右侧")}, &a.prefs.OutlinePosition, nil)
 	settingsDivider(c, pal)
+	settingsToggleRow(c, pal, "minimap", i18n.T("文档小地图"),
+		i18n.T("在编辑器右侧显示整篇文档的缩略图与当前阅读位置；点击或拖动可快速跳转。"),
+		&a.prefs.Minimap, a.savePrefs)
+	settingsDivider(c, pal)
 
 	for idx, item := range []struct {
 		key   string
@@ -1141,6 +1160,7 @@ func (a *App) settingsAppearance(c *ui.Context, pal settingsLook) {
 		if settingsBtn(c, pal, "appearance-reset", i18n.T("恢复默认外观"), sbtnSecondary, false).Clicked() {
 			a.prefs.FontSize, a.prefs.LineHeight, a.prefs.Font, a.prefs.Page, a.prefs.SidebarDensity, a.prefs.PaperPreset = 0, 0, "", "", "", ""
 			a.prefs.OutlineDensity, a.prefs.OutlinePosition, a.prefs.OutlineWidth = "", "", 0
+			a.prefs.Minimap = false
 			a.styleCfg.mergedValid = false
 			a.pageWidthBeforeFull = ""
 			a.savePrefs()

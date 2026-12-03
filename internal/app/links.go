@@ -24,40 +24,43 @@ import (
 // offers the documents; below each document are the ones linking to it;
 // renaming a document renames the links to it.
 
-// eachDoc calls fn with every document of every space, the active space's
-// first, until fn returns false.
-func (a *App) eachDoc(fn func(sp *space.Space, n *vault.Node) bool) {
+func (a *App) spacesActiveFirst() []*space.Space {
 	active := a.state.ActiveSpace()
 	order := slices.Clone(a.state.Spaces)
 	slices.SortStableFunc(order, func(x, y *space.Space) int {
 		return b2i(y == active) - b2i(x == active)
 	})
-	for _, sp := range order {
+	return order
+}
+
+// eachDoc calls fn with every document of every space, the active space's
+// first, until fn returns false.
+func (a *App) eachDoc(fn func(sp *space.Space, n *vault.Node) bool) {
+	active := a.state.ActiveSpace()
+	for _, sp := range a.spacesActiveFirst() {
 		var nodes []*vault.Node
 		if sp == active {
 			nodes = a.tree
 		} else {
 			nodes, _ = a.treeOf(sp)
 		}
-		stop := false
-		var walk func([]*vault.Node)
-		walk = func(nodes []*vault.Node) {
-			for _, n := range nodes {
-				if stop {
-					return
-				}
-				if n.Dir {
-					walk(n.Children)
-				} else if !fn(sp, n) {
-					stop = true
-				}
-			}
-		}
-		walk(nodes)
-		if stop {
+		if !visitDocNodes(nodes, func(n *vault.Node) bool { return fn(sp, n) }) {
 			return
 		}
 	}
+}
+
+func visitDocNodes(nodes []*vault.Node, visit func(*vault.Node) bool) bool {
+	for _, n := range nodes {
+		if n.Dir {
+			if !visitDocNodes(n.Children, visit) {
+				return false
+			}
+		} else if !visit(n) {
+			return false
+		}
+	}
+	return true
 }
 
 func b2i(b bool) int {
@@ -137,7 +140,7 @@ func (a *App) newDocNamed(dir, name string) {
 	doc.Blocks = []*model.Block{title, model.NewBlock("paragraph", "")}
 	err := doc.Validate()
 	if err == nil {
-		text := editor.ExportMarkdown(doc)
+		text := a.exportNewMarkdown(doc)
 		var rel string
 		if rel, err = vault.CreateFile(sp.Root, dir, name, ".md", text); err == nil {
 			a.refreshTree()
@@ -251,11 +254,11 @@ func (a *App) tagResults(q string) []action {
 
 // Footer content follows document/index revisions, not redraws or pane widths.
 type pageFooterCache struct {
-	ready    bool
-	index    *search.Index
-	location place
-	tags     []string
-	hits     []search.Hit
+	ready        bool
+	liveRevision uint64
+	location     place
+	tags         []string
+	hits         []search.Hit
 }
 
 // footerSettle is how long footers wait for typing on a long page to
@@ -305,12 +308,12 @@ func (a *App) footerData(d *document) *pageFooterCache {
 	location := place{d.space.ID, d.rel}
 	cache := &d.footer
 	stale := d.savedSeq > a.search.indexedSeq
-	if !cache.ready || cache.index != ix || cache.location != location {
+	if !cache.ready || cache.liveRevision != a.search.liveRevision || cache.location != location {
 		text, ok := ix.TextOf(location.space, location.rel)
 		if !ok || d.dirty() || stale {
 			text = d.plainText()
 		}
-		*cache = pageFooterCache{ready: true, index: ix, location: location,
+		*cache = pageFooterCache{ready: true, liveRevision: a.search.liveRevision, location: location,
 			tags: wiki.TagNames(text),
 			hits: ix.Backlinks(d.title(), search.Live{Space: location.space, Path: location.rel}, nil)}
 	}
@@ -487,7 +490,7 @@ func (a *App) relink(from, to string, allowed map[string]bool) {
 		if err != nil || (!vault.IsWhiteboard(file.rel) && !wiki.LinksTo(text, from)) {
 			continue
 		}
-		d := openDocument(sp, file.rel, text, false)
+		d := a.openDoc(sp, file.rel, text, false)
 		if d.loadErr != nil {
 			continue
 		}
@@ -590,7 +593,7 @@ func (a *App) relinkWhiteboardEmbed(sp *space.Space, oldRel, newRel string) {
 		if rErr != nil || !strings.Contains(text, oldBase) {
 			continue
 		}
-		d := openDocument(sp, info.Path, text, false)
+		d := a.openDoc(sp, info.Path, text, false)
 		if d.loadErr != nil {
 			continue
 		}
@@ -813,7 +816,7 @@ func (a *App) relinkNoteSectionFiles(move noteSectionMove, skipMoving bool) {
 			} else if !strings.Contains(text, "![[") || !strings.Contains(text, "#") {
 				continue
 			}
-			d := openDocument(sp, info.Path, text, false)
+			d := a.openDoc(sp, info.Path, text, false)
 			if rewrite(d) {
 				if err := d.save(); err != nil {
 					a.notify("更新 %s 的双链失败。%v", info.Path, err)

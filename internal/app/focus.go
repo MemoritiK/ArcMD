@@ -93,6 +93,13 @@ func (a *App) toggleTypewriter() {
 	a.savePrefs()
 }
 
+// toggleMinimap shows or hides the document overview strip at the editor's
+// right edge.
+func (a *App) toggleMinimap() {
+	a.prefs.Minimap = !a.prefs.Minimap
+	a.savePrefs()
+}
+
 // setOutline opens or collapses the outline beside the page, in every
 // document.
 func (a *App) setOutline(open bool) {
@@ -210,7 +217,7 @@ func (a *App) focusView(c *ui.Context) {
 			if a.doc == nil || a.doc.loadErr != nil {
 				ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
 					ui.Text(c, i18n.T("专注模式下没有可编辑的文档。")).TextColor(c.Theme().TextMuted)
-					if ui.Button(c.Key("focus-leave"), i18n.T("退出专注模式")).Clicked() {
+					if a.button(c, "focus-leave", i18n.T("退出专注模式"), sbtnSecondary, false).Clicked() {
 						a.toggleFocus()
 					}
 				})
@@ -334,6 +341,7 @@ func (a *App) editorOptionsFor(c *ui.Context, width float32, focus bool, d *docu
 		SetOutlineWidth:       a.setOutlineWidth,
 		OutlineDensity:        a.prefs.OutlineDensity,
 		OutlineRight:          a.prefs.OutlineOnRight(),
+		Minimap:               a.prefs.Minimap,
 		Bookmarks:             a.marksOf(d),
 		LoadWhiteboard:        func(url string) (*whiteboard.Scene, uint64, error) { return a.loadWhiteboardFor(d, url) },
 		CreateWhiteboard:      func(scene *whiteboard.Scene) (string, error) { return a.createWhiteboardAssetFor(d, scene) },
