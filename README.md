@@ -6,7 +6,7 @@
 
 简体中文 · [English](README.en.md)
 
-<a href="mygo.json"><img src="https://img.shields.io/badge/version-0.5.7-F21158" alt="版本 0.5.7"></a>
+<a href="mygo.json"><img src="https://img.shields.io/badge/version-0.6.0-F21158" alt="版本 0.6.0"></a>
 <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-F25F11" alt="支持 macOS、Windows 与 Linux">
 <a href="https://github.com/egoist/mygo"><img src="https://img.shields.io/badge/built%20with-Go%20%2B%20MyGo-00ADD8?logo=go&amp;logoColor=white" alt="使用 Go 与 MyGo 原生开发"></a>
 <a href=".github/workflows/build.yml"><img src="https://img.shields.io/badge/CI-GitHub%20Actions-2088ff?logo=githubactions&amp;logoColor=white" alt="CI 工作流配置"></a>
@@ -27,11 +27,11 @@
 <a href="https://github.com/Ciao1019/ArcMD/releases"><img src="docs/images/download-windows-zh-CN.svg" height="56" alt="下载 ArcMD Windows 版：x64 安装程序与 ZIP"></a>
 <a href="https://github.com/Ciao1019/ArcMD/releases"><img src="docs/images/download-linux-zh-CN.svg" height="56" alt="下载 ArcMD Linux 版：x64 与 ARM64，DEB 与 TAR.GZ"></a>
 
-<sub>当前版本为 0.5.7，按钮会打开发布页；也可以直接<a href="#从源码运行">从源码运行</a>。</sub>
+<sub>当前版本为 0.6.0，按钮会打开发布页；也可以直接<a href="#从源码运行">从源码运行</a>。</sub>
 
 <br><br>
 
-[书写交互](#行云流水的书写交互) · [空间与阅读](#空间与阅读亮点) · [原生 Markdown](#原生-markdown不绑架你的文件) · [功能全景](#功能全景) · [常用快捷键](#常用快捷键) · [性能](#性能) · [从源码运行](#从源码运行) · [参与贡献](#参与贡献) · [路线图](https://github.com/Ciao1019/ArcMD/issues/80)
+[书写交互](#行云流水的书写交互) · [空间与阅读](#空间与阅读亮点) · [原生 Markdown](#原生-markdown不绑架你的文件) · [功能全景](#功能全景) · [常用快捷键](#常用快捷键) · [性能](#性能) · [从源码运行](#从源码运行) · [参与贡献](#参与贡献) · [请我喝杯咖啡](#请我喝杯咖啡) · [路线图](https://github.com/Ciao1019/ArcMD/issues/80)
 
 </div>
 
@@ -174,6 +174,8 @@ ArcMD 直接以标准 **`.md` Markdown** 作为主格式，编辑时在后台原
 | Linux | x64 | `.deb`、`.tar.gz`、Arch Linux `.pkg.tar.zst` |
 | Linux | ARM64 | `.deb`、`.tar.gz` |
 
+> macOS `.dmg`、Windows `.exe`/`.zip` 与 Linux `.tar.gz` 便携安装支持应用内签名自动更新；Linux `.deb` 与 Arch Linux `.pkg.tar.zst` 由系统包管理器管理，请通过包管理器（如 `dpkg`/`apt`、`pacman`）安装新包升级。
+
 ### 从源码运行
 
 需要 **Go 1.27.3** 或更高版本（开启 `GOTOOLCHAIN=auto` 时会自动下载对应工具链）：
@@ -193,7 +195,7 @@ ARCMD_HOME=/tmp/arcmd-dev CGO_ENABLED=0 go run ./cmd/arcmd
 构建原生应用安装包（详见[构建与发布指南](docs/building.md)）：
 
 ```sh
-CGO_ENABLED=0 go run github.com/egoist/mygo/cmd/mygo@v0.10.0 build
+CGO_ENABLED=0 go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build
 ```
 
 ---
@@ -222,6 +224,18 @@ ARCMD_SNAPSHOT=/tmp/arcmd-shots CGO_ENABLED=0 go test -run Snapshot ./internal/a
 
 [![Ciao1019/ArcMD on GitRanks: contributors](https://gitranks.com/badge/repo/Ciao1019/ArcMD/contributors-wall.svg?rows=5)](https://gitranks.com/repo/Ciao1019/ArcMD)
 
+## 请我喝杯咖啡
+
+<div align="center">
+
+<img src="docs/images/readme/sponsor-wechat-zh-CN.png" width="680" alt="请我喝杯咖啡 — Cizai_ 的微信赞赏码" />
+
+<br>
+
+<sub>如果 ArcMD 对你有帮助，点一颗 ⭐ Star 同样是最好的支持。</sub>
+
+</div>
+
 ## Star History
 
 <a href="https://www.star-history.com/?repos=ciao1019%2Farcmd&type=timeline&legend=top-left">
@@ -231,7 +245,6 @@ ARCMD_SNAPSHOT=/tmp/arcmd-shots CGO_ENABLED=0 go test -run Snapshot ./internal/a
    <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=ciao1019/arcmd&type=date&legend=top-left" />
  </picture>
 </a>
-
 
 ## 致谢
 

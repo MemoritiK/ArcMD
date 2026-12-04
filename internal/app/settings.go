@@ -475,9 +475,11 @@ func settingsBtn(c *ui.Context, pal settingsLook, key, label string, variant int
 	if disabled {
 		b.Opacity(0.45)
 	}
-	b.Children(func() {
-		ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(fg).NoWrap()
-	})
+	if label != "" {
+		b.Children(func() {
+			ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(fg).NoWrap()
+		})
+	}
 	return b
 }
 
@@ -942,10 +944,6 @@ func (a *App) settingsAppearance(c *ui.Context, pal settingsLook) {
 	if samplePage.HeadingText.A != 0 {
 		sampleHeading = samplePage.HeadingText
 	}
-	sampleHeadingWeight := 600
-	if samplePage.HeadingWeight > 0 {
-		sampleHeadingWeight = samplePage.HeadingWeight
-	}
 	size := a.prefs.ReadingSize()
 	line := a.prefs.ReadingLine()
 
@@ -960,7 +958,7 @@ func (a *App) settingsAppearance(c *ui.Context, pal settingsLook) {
 					ui.Text(c, fmt.Sprintf("%.2g px · %.2g", size, line)).FontSize(10.5).FontWeight(500).TextColor(sampleTheme.TextMuted).NoWrap()
 				})
 			})
-			ui.Text(c, i18n.T("留一点空白")).Font(family).FontSize(size * 1.25).FontWeight(sampleHeadingWeight).TextColor(sampleHeading)
+			ui.Text(c, i18n.T("留一点空白")).Font(family).FontSize(size * 1.25).FontWeight(samplePage.HeadingFontWeight()).TextColor(sampleHeading)
 			ui.Text(c, i18n.T("写作可以很简单。打开一页，记下此刻的想法，让文字慢慢成为自己的形状。Quiet words, written slowly.")).
 				Font(family).FontSize(size).LineHeight(line).TextColor(sampleTheme.Text)
 		})
@@ -1008,6 +1006,14 @@ func (a *App) settingsAppearance(c *ui.Context, pal settingsLook) {
 				}
 			}
 		})
+		if a.hasCustomPaper() {
+			useCustom := !a.prefs.PreferPresetPaper
+			settingsToggleRow(c, pal, "custom-paper", i18n.T("使用 style.json 中的纸面底色"), "", &useCustom, func() {
+				a.prefs.PreferPresetPaper = !useCustom
+				a.styleCfg.mergedValid = false
+				a.savePrefs()
+			})
+		}
 	})
 
 	settingsDivider(c, pal)
@@ -1159,6 +1165,7 @@ func (a *App) settingsAppearance(c *ui.Context, pal settingsLook) {
 	ui.Row(c).Padding(14, 0, 2, 0).AlignItems(ui.Center).Children(func() {
 		if settingsBtn(c, pal, "appearance-reset", i18n.T("恢复默认外观"), sbtnSecondary, false).Clicked() {
 			a.prefs.FontSize, a.prefs.LineHeight, a.prefs.Font, a.prefs.Page, a.prefs.SidebarDensity, a.prefs.PaperPreset = 0, 0, "", "", "", ""
+			a.prefs.PreferPresetPaper = a.hasCustomPaper()
 			a.prefs.OutlineDensity, a.prefs.OutlinePosition, a.prefs.OutlineWidth = "", "", 0
 			a.prefs.Minimap = false
 			a.styleCfg.mergedValid = false
@@ -1326,7 +1333,7 @@ func (a *App) settingsAbout(c *ui.Context, pal settingsLook, narrow bool) {
 		})
 
 		// Whisper-quiet colophon footer links.
-		ui.Row(c.Key("about-footer")).Margin(16, 0, 0, 0).Gap(10).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("about-footer")).Margin(16, 0, 0, 0).Gap(10).AlignItems(ui.Center).Justify(ui.Center).Wrap().Children(func() {
 			repoLink := ui.Link(c.Key("repository"), i18n.T("GitHub 开源仓库"), repoURL).
 				FontSize(12).FontWeight(500).TextColor(pal.aboutSign).NoWrap().
 				Tooltip(i18n.T("在浏览器中打开 GitHub 开源仓库"))
@@ -1351,6 +1358,28 @@ func (a *App) settingsAbout(c *ui.Context, pal settingsLook, narrow bool) {
 			})
 			if tourBtn.Clicked() {
 				a.startTour()
+			}
+
+			ui.Text(c, "·").FontSize(12).TextColor(pal.aboutSign.Alpha(0.45))
+
+			coffeeBtn := ui.ButtonBase(c.Key("about-sponsor")).Padding(2, 4).Radius(4).
+				Center().Cursor(ui.CursorPointer).
+				Label(i18n.T("请作者喝杯咖啡")).Tooltip(i18n.T("微信扫码赞赏作者"))
+			coffeeInk := pal.aboutSign
+			if coffeeBtn.Hovered() {
+				coffeeInk = pal.aboutHeading
+			}
+			coffeeBtn.Children(func() {
+				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, iconCoffee).FontSize(12).TextColor(coffeeInk)
+					txt := ui.Text(c, i18n.T("请作者喝杯咖啡")).FontSize(12).FontWeight(500).TextColor(coffeeInk).NoWrap()
+					if coffeeBtn.Hovered() {
+						txt.Underline()
+					}
+				})
+			})
+			if coffeeBtn.Clicked() {
+				a.openSponsor()
 			}
 		})
 	})

@@ -38,7 +38,7 @@ import (
 )
 
 // Version is ArcMD's version, which plugins' engines are checked against.
-const Version = "0.5.7"
+const Version = "0.6.0"
 
 // Config says where ArcMD keeps its files.
 type Config struct {
@@ -80,6 +80,7 @@ type place struct{ space, rel string }
 // spaceSession keeps each space's last editor and sidebar scroll position
 // while the window is open. The Markdown file remains authoritative.
 type spaceSession struct {
+	morphDrafts [homeActCount]homeMorphDraft
 	// doc is the document the space showed when it was left: its own, or
 	// a favorite of another space, which it shows again on coming back.
 	doc           *document
@@ -192,6 +193,7 @@ type App struct {
 
 	palette  palette
 	newModal newModalState
+	home     spaceHomeState
 	// qa is the panel of questions about the space (qa.go).
 	qa qaState
 	// pager is the strip of spaces the sidebar pages along (spaceswitch.go),
@@ -244,6 +246,7 @@ type App struct {
 	imageMaxHSynced float32
 	toolbarModal    customToolbarModal
 	styleCfg        styleConfigState
+	tagBadgeCache   tagBadgeCacheState
 	// look is the window's look this frame, the two spaces either side
 	// mixed while paging; docTheme the system's theme the document's card
 	// keeps. paperDark is the active space's light or dark, which the
@@ -485,6 +488,11 @@ func (a *App) firstRun() error {
 		return err
 	}
 	sp := a.state.Add("Personal", root)
+	if sp.Theme != nil {
+		sp.Theme.TimeGradient = true
+		sp.Theme.Intensity = 1
+		sp.Theme.Noise = 1
+	}
 	if docs, _ := vault.List(root); len(docs) == 0 {
 		if err := vault.Write(root, "Welcome.md", welcome); err != nil {
 			return err
@@ -510,6 +518,8 @@ func AcquireSingleInstance(cfg Config) bool {
 // Run opens the window and runs the app until it quits.
 func (a *App) Run() error {
 	mygo.App.SetPath(mygo.PathUserData, a.cfg.ConfigDir)
+	// MyGo reopens crash.log in PathLogs when a packaged app starts.
+	mygo.App.SetPath(mygo.PathLogs, a.cfg.ConfigDir)
 	if !mygo.App.RequestSingleInstanceLock() {
 		return nil
 	}
@@ -1119,7 +1129,7 @@ func (a *App) openIn(sp *space.Space, rel string) {
 		if a.at < len(a.history) && a.history[a.at] == p {
 			return
 		}
-		if len(a.history) > 0 {
+		if len(a.history) > 0 && a.at < len(a.history) {
 			a.history = a.history[:a.at+1]
 		}
 		a.history = append(a.history, p)
@@ -1883,6 +1893,8 @@ func (a *App) switchSpaceOnly(id string) bool {
 		a.clearPicks("")
 	}
 	a.finishSpaceEdit()
+	a.home.closeOverlays()
+	a.home.justCaptured = ""
 	from := a.pagerShown(a.now)
 	if cur := a.state.ActiveSpace(); cur != nil {
 		a.session(cur.ID).doc = a.doc

@@ -6,7 +6,7 @@
 
 [简体中文](README.md) · English
 
-<a href="mygo.json"><img src="https://img.shields.io/badge/version-0.5.7-F21158" alt="Version 0.5.7"></a>
+<a href="mygo.json"><img src="https://img.shields.io/badge/version-0.6.0-F21158" alt="Version 0.6.0"></a>
 <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-F25F11" alt="macOS, Windows and Linux">
 <a href="https://github.com/egoist/mygo"><img src="https://img.shields.io/badge/built%20with-Go%20%2B%20MyGo-00ADD8?logo=go&amp;logoColor=white" alt="Built natively with Go and MyGo"></a>
 <a href=".github/workflows/build.yml"><img src="https://img.shields.io/badge/CI-GitHub%20Actions-2088ff?logo=githubactions&amp;logoColor=white" alt="CI workflow configuration"></a>
@@ -27,11 +27,11 @@
 <a href="https://github.com/Ciao1019/ArcMD/releases"><img src="docs/images/download-windows-en.svg" height="56" alt="Download ArcMD for Windows — x64 installer and ZIP"></a>
 <a href="https://github.com/Ciao1019/ArcMD/releases"><img src="docs/images/download-linux-en.svg" height="56" alt="Download ArcMD for Linux — x64 and ARM64, DEB and TAR.GZ"></a>
 
-<sub>The current version is 0.5.7. The buttons open the releases page, or you can <a href="#build-from-source">build from source</a>.</sub>
+<sub>The current version is 0.6.0. The buttons open the releases page, or you can <a href="#build-from-source">build from source</a>.</sub>
 
 <br><br>
 
-[Writing Flow](#writing-in-flow) · [Spaces & Reading](#spaces--reading-highlights) · [Native Markdown](#native-markdown-yours-forever) · [Features](#features-at-a-glance) · [Shortcuts](#essential-shortcuts) · [Performance](#performance) · [Build from source](#build-from-source) · [Contributing](#contributing) · [Roadmap](https://github.com/Ciao1019/ArcMD/issues/80)
+[Writing Flow](#writing-in-flow) · [Spaces & Reading](#spaces--reading-highlights) · [Native Markdown](#native-markdown-yours-forever) · [Features](#features-at-a-glance) · [Shortcuts](#essential-shortcuts) · [Performance](#performance) · [Build from source](#build-from-source) · [Contributing](#contributing) · [Buy Me a Coffee](#buy-me-a-coffee) · [Roadmap](https://github.com/Ciao1019/ArcMD/issues/80)
 
 </div>
 
@@ -174,6 +174,8 @@ Download prebuilt packages from [GitHub Releases](https://github.com/Ciao1019/Ar
 | Linux | x64 | `.deb`, `.tar.gz`, Arch Linux `.pkg.tar.zst` |
 | Linux | ARM64 | `.deb`, `.tar.gz` |
 
+> macOS `.dmg`, Windows `.exe`/`.zip`, and Linux `.tar.gz` portable installs support signed in-app automatic updates. Linux `.deb` and Arch Linux `.pkg.tar.zst` installs are managed by the system package manager and should be upgraded by installing the new package via `dpkg`/`apt` or `pacman`.
+
 ### Build from source
 
 Requires **Go 1.27.3** or newer (`GOTOOLCHAIN=auto` downloads the matching toolchain automatically):
@@ -193,7 +195,7 @@ ARCMD_HOME=/tmp/arcmd-dev CGO_ENABLED=0 go run ./cmd/arcmd
 Build a native application bundle (see [Building and releasing](docs/building.md)):
 
 ```sh
-CGO_ENABLED=0 go run github.com/egoist/mygo/cmd/mygo@v0.10.0 build
+CGO_ENABLED=0 go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build
 ```
 
 ---
@@ -229,6 +231,18 @@ If ArcMD is useful to you, a **⭐ Star** in the top-right corner means a lot!
 ## Contributors
 
 [![Ciao1019/ArcMD on GitRanks: contributors](https://gitranks.com/badge/repo/Ciao1019/ArcMD/contributors-wall.svg?rows=5)](https://gitranks.com/repo/Ciao1019/ArcMD)
+
+## Buy Me a Coffee
+
+<div align="center">
+
+<img src="docs/images/readme/sponsor-wechat-en.png" width="680" alt="Buy Me a Coffee — WeChat Reward Code for Cizai_" />
+
+<br>
+
+<sub>If ArcMD helps your workflow, starring the repo with a ⭐ is also a wonderful way to support the project.</sub>
+
+</div>
 
 ## Star History
 
