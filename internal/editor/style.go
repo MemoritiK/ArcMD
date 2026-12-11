@@ -85,13 +85,19 @@ type Page struct {
 	TableAlign        string
 	TableHeaderAlign  string
 	TableHeaderWeight int
-	HeadingText       s.Color
 	BoldText          s.Color
 	TableHeaderText   s.Color
 	TableStripe       s.Color
 	HighlightDefault  s.Color
 	InlineTexFill     s.Color
 	TexBlockFill      s.Color
+	HeadingText       s.Color // fallback for all headings
+	H1Text            s.Color
+	H2Text            s.Color
+	H3Text            s.Color
+	
+	ItalicText        s.Color
+
 }
 
 // WhiteboardStyle holds the Excalidraw-inspired light/dark adaptive design
@@ -374,6 +380,10 @@ func samePage(a, b Page) bool {
 		a.TableHeaderAlign == b.TableHeaderAlign &&
 		a.TableHeaderWeight == b.TableHeaderWeight &&
 		a.HeadingText == b.HeadingText &&
+		a.H1Text == b.H1Text &&
+		a.H2Text == b.H2Text &&
+		a.H3Text == b.H3Text &&
+		a.ItalicText == b.ItalicText &&
 		a.BoldText == b.BoldText &&
 		a.TableHeaderText == b.TableHeaderText &&
 		a.TableStripe == b.TableStripe &&

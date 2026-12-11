@@ -773,10 +773,42 @@ func (e *Editor) blockSpans(b *document.Block, font textlayout.Font, header bool
 				attrs = append(attrs, mygostyle.BaselineShift(font.Size*.35))
 			}
 		}
-		if b.Kind == "heading" && pg.HeadingText != (mygostyle.Color{}) {
-			attrs = append(attrs, mygostyle.TextColor(pg.HeadingText), mygostyle.DecorationColor(pg.HeadingText))
+		if b.Kind == "heading" {
+			headingColor := pg.HeadingText
+
+			switch b.Level {
+			case 1:
+				if pg.H1Text != (mygostyle.Color{}) {
+					headingColor = pg.H1Text
+				}
+			case 2:
+				if pg.H2Text != (mygostyle.Color{}) {
+					headingColor = pg.H2Text
+				}
+			case 3:
+				if pg.H3Text != (mygostyle.Color{}) {
+					headingColor = pg.H3Text
+				}
+			}
+
+			if headingColor != (mygostyle.Color{}) {
+				attrs = append(attrs,
+					mygostyle.TextColor(headingColor),
+					mygostyle.DecorationColor(headingColor),
+				)
+			}
 		} else if header && pg.TableHeaderText != (mygostyle.Color{}) {
-			attrs = append(attrs, mygostyle.TextColor(pg.TableHeaderText), mygostyle.DecorationColor(pg.TableHeaderText))
+			attrs = append(attrs,
+				mygostyle.TextColor(pg.TableHeaderText),
+				mygostyle.DecorationColor(pg.TableHeaderText),
+			)
+		}
+
+		if style.Italic && pg.ItalicText != (mygostyle.Color{}) {
+			attrs = append(attrs,
+				mygostyle.TextColor(pg.ItalicText),
+				mygostyle.DecorationColor(pg.ItalicText),
+			)
 		}
 		weight := 0
 		if style.Bold {

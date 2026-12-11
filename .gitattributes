@@ -1,1 +1,2 @@
 * text=auto eol=lf
+.github/workflows/build.yml merge=keepMine

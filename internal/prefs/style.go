@@ -49,6 +49,10 @@ type StylePalette struct {
 	Muted           string            `json:"muted,omitempty"`
 	HeadingText     string            `json:"headingText,omitempty"`
 	BoldText        string            `json:"boldText,omitempty"`
+	H1Text          string            `json:"h1Text,omitempty"`
+	H2Text          string            `json:"h2Text,omitempty"`
+	H3Text          string            `json:"h3Text,omitempty"`
+	ItalicText      string            `json:"italicText,omitempty"`
 	Accent          string            `json:"accent,omitempty"`
 	TableHeader     string            `json:"tableHeader,omitempty"`
 	TableHeaderText string            `json:"tableHeaderText,omitempty"`
@@ -75,6 +79,10 @@ func (p StylePalette) IsZero() bool {
 		p.Muted == "" &&
 		p.HeadingText == "" &&
 		p.BoldText == "" &&
+		p.H1Text == "" &&
+		p.H2Text == "" &&
+		p.H3Text == "" &&
+		p.ItalicText == "" &&
 		p.Accent == "" &&
 		p.TableHeader == "" &&
 		p.TableHeaderText == "" &&
@@ -320,6 +328,10 @@ func validatePalette(prefix string, p StylePalette) error {
 		{"muted", p.Muted},
 		{"headingText", p.HeadingText},
 		{"boldText", p.BoldText},
+		{"h1Text", p.H1Text},
+		{"h2Text", p.H2Text},
+		{"h3Text", p.H3Text},
+		{"italicText", p.ItalicText},
 		{"accent", p.Accent},
 		{"tableHeader", p.TableHeader},
 		{"tableHeaderText", p.TableHeaderText},
@@ -630,6 +642,18 @@ func applyStylePalette(dst *StylePalette, src StylePalette) {
 	}
 	if src.BoldText != "" {
 		dst.BoldText = src.BoldText
+	}
+	if src.H1Text != "" {
+    	dst.H1Text = src.H1Text
+	}
+	if src.H2Text != "" {
+	    dst.H2Text = src.H2Text
+	}
+	if src.H3Text != "" {
+	    dst.H3Text = src.H3Text
+	}
+	if src.ItalicText != "" {
+	    dst.ItalicText = src.ItalicText
 	}
 	if src.Accent != "" {
 		dst.Accent = src.Accent
