@@ -812,13 +812,17 @@ func (a *App) cardRow(key, label string, depth int) ui.Element {
 func libraryEmpty(icon *ui.SVG, title, detail string) {
 	c := ui.Current()
 	ink := libraryInk(c.Theme())
-	ui.Column().Key("library-empty").Style(style.Grow(1), style.Padding(0, 16, 0, 16), style.Align(style.Center)).Children(func() {
-		ui.Box().Style(style.Height(168), style.NoShrink(true))
+	ui.Column().Key("library-empty").Style(style.Grow(1), style.MinHeight(0), style.Padding(0, 16, 0, 16), style.Align(style.Center)).Children(func() {
+		// Keep the desktop offset, but let both margins give way equally
+		// when the keyboard leaves only a short area above the tab bar.
+		spacer := func() { ui.Box().Style(style.Height(0), style.Grow(1), style.MaxHeight(168)) }
+		spacer()
 		ui.Icon(icon).Style(style.FontSize(30), style.TextColor(ink.Alpha(0.45)))
 		ui.Box().Style(style.Height(12))
 		ui.Text(title).Style(style.FontSize(16), style.FontWeight(600), style.TextColor(ink.Alpha(0.9)), style.TextAlign(style.Center))
 		ui.Box().Style(style.Height(8))
 		ui.Text(detail).Style(style.FontSize(14), style.TextColor(ink.Alpha(0.7)), style.TextAlign(style.Center), style.MaxWidth(260))
+		spacer()
 	})
 }
 
@@ -829,9 +833,16 @@ func (a *App) libraryTrash() {
 	l := &a.library
 	t := c.Theme()
 	ink := libraryInk(t)
-	ui.Row().Key("trash-search").Style(style.Height(36), style.NoShrink(true), style.Margin(10, 8, 0, 7), style.Radius(10), style.Padding(0, 12, 0, 12), style.Gap(10), style.Align(style.Center), style.Background(librarySearch(t))).Children(func() {
-		ui.Icon(iconSearch).Style(style.FontSize(14), style.TextColor(ink.Alpha(0.5)))
-		a.textInput(&l.query).Placeholder(i18n.T("搜索最近删除…")).Style(style.Grow(1), style.MinWidth(0), style.Height(24), style.Padding(0), style.TextColor(ink.Alpha(0.82)), style.Background(style.Transparent), style.BorderWidth(0), style.BorderColor(style.Transparent), style.FontSize(14)).Label(i18n.T("搜索最近删除")).AutoFocus()
+	barH, barMargin, barRad, barPadX, iconFS, inputH, inputFS := float32(36), style.Margin(10, 8, 0, 7), float32(10), float32(12), float32(14), float32(24), float32(14)
+	if a.cfg.Phone {
+		barH, barMargin, barRad, barPadX, iconFS, inputH, inputFS = 48, style.Margin(4, 4, 8, 4), 16, 14, 18, 32, 15
+	}
+	ui.Row().Key("trash-search").Style(style.Height(barH), style.NoShrink(true), barMargin, style.Radius(barRad), style.Padding(0, barPadX, 0, barPadX), style.Gap(10), style.Align(style.Center), style.Background(librarySearch(t))).Children(func() {
+		ui.Icon(iconSearch).Style(style.FontSize(iconFS), style.TextColor(ink.Alpha(0.5)))
+		field := a.textInput(&l.query).Placeholder(i18n.T("搜索最近删除…")).Style(style.Grow(1), style.MinWidth(0), style.Height(inputH), style.Padding(0), style.TextColor(ink.Alpha(0.82)), style.Background(style.Transparent), style.BorderWidth(0), style.BorderColor(style.Transparent), style.FontSize(inputFS)).Label(i18n.T("搜索最近删除"))
+		if !a.cfg.Phone {
+			field.AutoFocus()
+		}
 	})
 	type listing struct {
 		query, err string
@@ -908,41 +919,83 @@ func (a *App) trashRow(it trashbin.Item, now time.Time) {
 	if dir := path.Dir(it.Path); dir != "." {
 		where += " / " + dir
 	}
-	ui.Row().Key("trash:"+it.ID).Style(style.Height(libraryRowH), style.NoShrink(true), style.Padding(2, 4, 2, 4)).Children(func() {
-		card := ui.Row().Key("card").Style(style.Grow(1), style.MinWidth(0), style.Radius(10), style.PaddingStart(9), style.PaddingEnd(14), style.Gap(10), style.Align(style.Center), style.Cursor(style.CursorPointer)).Label(title).Tooltip(where + " / " + name)
-		hovered := hoverState(card)
-		card.Style(style.Hover(style.Background(hoverFill(t))))
-		acted := false
-		card.Children(func() {
-			ui.Box().Style(style.Width(24), style.Height(24)).Style(style.NoShrink(true), style.Radius(6), style.Align(style.Center), style.Justify(style.Center), style.Background(ink.Alpha(0.04))).Children(func() {
-				if it.Dir {
-					ui.Icon(iconFolder).Style(style.FontSize(15), style.TextColor(ink.Alpha(0.55)))
-				} else {
-					fileIcon(it.Path, title, 16)
+	rowH, tileSize, tileRad, folderFS, fileFS, titleFS, subFS := float32(libraryRowH), float32(24), float32(6), float32(15), float32(16), float32(14), float32(12)
+	if a.cfg.Phone {
+		rowH, tileSize, tileRad, folderFS, fileFS, titleFS, subFS = 66, 34, 9, 19, 20, 15.5, 13
+	}
+	renderRow := func(consumeTap func() bool) {
+		ui.Row().Key("trash:"+it.ID).Style(style.Height(rowH), style.NoShrink(true), style.Padding(2, 4, 2, 4)).Children(func() {
+			card := ui.Row().Key("card").Style(style.Grow(1), style.MinWidth(0), style.Radius(10), style.PaddingStart(9), style.PaddingEnd(14), style.Gap(10), style.Align(style.Center), style.Cursor(style.CursorPointer)).Label(title).Tooltip(where + " / " + name)
+			hovered := hoverState(card)
+			card.Style(style.Hover(style.Background(hoverFill(t))))
+			acted := false
+			card.Children(func() {
+				ui.Box().Style(style.Width(tileSize), style.Height(tileSize)).Style(style.NoShrink(true), style.Radius(tileRad), style.Align(style.Center), style.Justify(style.Center), style.Background(ink.Alpha(0.04))).Children(func() {
+					if it.Dir {
+						ui.Icon(iconFolder).Style(style.FontSize(folderFS), style.TextColor(ink.Alpha(0.55)))
+					} else {
+						fileIcon(it.Path, title, fileFS)
+					}
+				})
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+					ui.Text(docName(title)).Style(style.FontSize(titleFS), style.TextColor(ink.Alpha(0.82)), style.SingleLine(true))
+					ui.Text(where+" · "+strings.TrimSpace(ago(it.Deleted, now))+i18n.T("删除")).Style(style.FontSize(subFS), style.TextColor(ink.Alpha(0.55)), style.SingleLine(true))
+				})
+				if a.cfg.Phone {
+					phoneButton(ui.Box(), "restore:"+it.ID, i18n.T("恢复 ")+name, func() {
+						if consumeTap != nil && consumeTap() {
+							acted = true
+							return
+						}
+						acted = true
+						a.hapticLight()
+						a.restoreDeleted(it)
+					}).Style(style.Width(48), style.NoShrink(true), style.Justify(style.Center)).Children(func() {
+						ui.Icon(iconUndo).Style(style.FontSize(19), style.TextColor(ink.Alpha(.78)))
+					})
+					return
+				}
+				forget := a.trashButton("forget", iconTrash, i18n.T("从列表移除 ")+name, i18n.T("只移除 ArcMD 保留的副本，系统废纸篓中的原件不受影响"), hovered)
+				forget.OnClick(func() {
+					acted = true
+					if err := a.bin.Forget(it); err != nil {
+						a.notify("清理「%s」的评论存储失败：%v", it.Name(), err)
+					}
+					a.library.items, a.library.err = a.bin.List(time.Now())
+					a.modelChanged()
+				})
+				restore := a.trashButton("restore", iconUndo, i18n.T("恢复 ")+name, i18n.T("放回原处"), hovered).Style(style.Margin(0, 0, 0, 10))
+				restore.OnClick(func() {
+					acted = true
+					a.restoreDeleted(it)
+				})
+			})
+			card.OnClick(func() {
+				if consumeTap != nil && consumeTap() {
+					return
+				}
+				if !acted {
+					a.restoreDeleted(it)
 				}
 			})
-			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(1)).Children(func() {
-				ui.Text(docName(title)).Style(style.FontSize(14), style.TextColor(ink.Alpha(0.82)), style.SingleLine(true))
-				ui.Text(where+" · "+strings.TrimSpace(ago(it.Deleted, now))+i18n.T("删除")).Style(style.FontSize(12), style.TextColor(ink.Alpha(0.55)), style.SingleLine(true))
-			})
-			forget := a.trashButton("forget", iconTrash, i18n.T("从列表移除 ")+name, i18n.T("只移除 ArcMD 保留的副本，系统废纸篓中的原件不受影响"), hovered)
-			forget.OnClick(func() {
-				acted = true
-				a.bin.Forget(it)
-				a.library.items, a.library.err = a.bin.List(time.Now())
-			})
-			restore := a.trashButton("restore", iconUndo, i18n.T("恢复 ")+name, i18n.T("放回原处"), hovered).Style(style.Margin(0, 0, 0, 10))
-			restore.OnClick(func() {
-				acted = true
-				a.restoreDeleted(it)
-			})
 		})
-		card.OnClick(func() {
-			if !acted {
-				a.restoreDeleted(it)
+	}
+	if a.cfg.Phone {
+		forgetItem := func() {
+			a.hapticWarning()
+			if err := a.bin.Forget(it); err != nil {
+				a.notify("清理「%s」的评论存储失败：%v", it.Name(), err)
 			}
-		})
-	})
+			a.library.items, a.library.err = a.bin.List(time.Now())
+			a.modelChanged()
+		}
+		phoneSwipeRow("trash-swipe:"+it.ID, a.reduceMotion, []phoneSwipeAction{
+			{key: "restore:" + it.ID, label: i18n.T("恢复"), onTap: func() { a.hapticLight(); a.restoreDeleted(it) }},
+			{key: "forget:" + it.ID, label: i18n.T("移除"), destructive: true, onTap: forgetItem},
+		}, renderRow)
+		return
+	}
+	renderRow(nil)
 }
 
 // trashButton is a row's hover button: shown while the row is under the

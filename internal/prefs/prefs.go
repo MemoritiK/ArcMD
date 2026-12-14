@@ -33,6 +33,13 @@ const (
 	DefaultOutlineWidth float32 = 248
 )
 
+// Assistant reading sizes are in DIPs, independent of the document and its zoom.
+const (
+	MinAssistantFontSize     float32 = 12
+	DefaultAssistantFontSize float32 = 14
+	MaxAssistantFontSize     float32 = 28
+)
+
 // Assistant panel width bounds and default in DIPs; 0 in prefs.json means DefaultAssistantWidth.
 const (
 	MinAssistantWidth     float32 = 300
@@ -48,11 +55,23 @@ const (
 	DefaultSidebarWidth float32 = 230
 )
 
+// AssistantScrollMode controls how the assistant conversation responds to a
+// newly sent question and streamed replies. The zero preference is smart.
+type AssistantScrollMode string
+
+const (
+	AssistantScrollSmart  AssistantScrollMode = "smart"
+	AssistantScrollAlways AssistantScrollMode = "always"
+	AssistantScrollManual AssistantScrollMode = "manual"
+)
+
 // Prefs are the preferences.
 type Prefs struct {
-	Version    int     `json:"version"`
-	FontSize   float32 `json:"fontSize,omitempty"`
-	LineHeight float32 `json:"lineHeight,omitempty"`
+	Version             int                 `json:"version"`
+	FontSize            float32             `json:"fontSize,omitempty"`
+	AssistantFontSize   float32             `json:"assistantFontSize,omitempty"`
+	AssistantScrollMode AssistantScrollMode `json:"assistantScrollMode,omitempty"`
+	LineHeight          float32             `json:"lineHeight,omitempty"`
 	// PageZoom scales the entire document page proportionally (0.50–2.00);
 	// 0 means 100% (DefaultPageZoom).
 	PageZoom float32 `json:"pageZoom,omitempty"`
@@ -191,7 +210,20 @@ const (
 	AIWriteAuto = "auto"
 )
 
-// AI selects a model service, its streaming protocol, and assistant write policy.
+// AISendShortcut controls how Enter and Cmd/Ctrl+Enter behave in the assistant composer.
+type AISendShortcut string
+
+const (
+	// AISendEnter sends on Enter and inserts a newline on Shift+Enter (default).
+	AISendEnter AISendShortcut = "enter"
+	// AISendCmdEnterMultiline sends on Enter for single-line drafts, and requires
+	// Cmd/Ctrl+Enter once the draft spans multiple lines (Enter inserts a newline).
+	AISendCmdEnterMultiline AISendShortcut = "multiline"
+	// AISendCmdEnter always inserts a newline on Enter and sends on Cmd/Ctrl+Enter.
+	AISendCmdEnter AISendShortcut = "cmd-enter"
+)
+
+// AI selects a model service, its streaming protocol, and assistant preferences.
 type AI struct {
 	// Provider is a preset's ID (agent.Presets), "custom" for another.
 	Provider string `json:"provider,omitempty"`
@@ -202,6 +234,9 @@ type AI struct {
 	// before mutating space files: "" or "ask" prompts every write (default),
 	// while "auto" runs normal writes automatically (destructive ops still ask).
 	WritePolicy string `json:"writePolicy,omitempty"`
+	// SendShortcut controls how Enter vs Cmd/Ctrl+Enter sends assistant prompts:
+	// "" or "enter" (default), "multiline", or "cmd-enter".
+	SendShortcut AISendShortcut `json:"sendShortcut,omitempty"`
 }
 
 // EffectiveWritePolicy returns AIWriteAuto when WritePolicy is "auto",
@@ -211,6 +246,17 @@ func (a AI) EffectiveWritePolicy() string {
 		return AIWriteAuto
 	}
 	return AIWriteAsk
+}
+
+// EffectiveSendShortcut returns the active assistant send shortcut mode,
+// defaulting to AISendEnter for unset or unrecognized values.
+func (a AI) EffectiveSendShortcut() AISendShortcut {
+	switch a.SendShortcut {
+	case AISendCmdEnterMultiline, AISendCmdEnter:
+		return a.SendShortcut
+	default:
+		return AISendEnter
+	}
 }
 
 // Store reads and writes prefs.json.
@@ -257,6 +303,23 @@ func (p *Prefs) ReadingSize() float32 {
 	}
 	return 16
 }
+
+// AssistantReadingSize preserves the existing 14 DIP type for older preferences.
+func (p *Prefs) AssistantReadingSize() float32 {
+	if p != nil && p.AssistantFontSize >= MinAssistantFontSize && p.AssistantFontSize <= MaxAssistantFontSize {
+		return p.AssistantFontSize
+	}
+	return DefaultAssistantFontSize
+}
+
+// AssistantFollowMode defaults to smart for older or unrecognized preferences.
+func (p *Prefs) AssistantFollowMode() AssistantScrollMode {
+	if p != nil && (p.AssistantScrollMode == AssistantScrollAlways || p.AssistantScrollMode == AssistantScrollManual) {
+		return p.AssistantScrollMode
+	}
+	return AssistantScrollSmart
+}
+
 func (p *Prefs) ReadingLine() float32 {
 	if p.LineHeight >= 1.2 && p.LineHeight <= 2.2 {
 		return p.LineHeight
@@ -483,6 +546,9 @@ func (p *Prefs) normalize() {
 	if p.AI.WritePolicy != AIWriteAsk && p.AI.WritePolicy != AIWriteAuto {
 		p.AI.WritePolicy = ""
 	}
+	if p.AI.EffectiveSendShortcut() == AISendEnter {
+		p.AI.SendShortcut = ""
+	}
 	if p.Language != "zh-Hans" && p.Language != "zh-Hant" && p.Language != "en" {
 		p.Language = ""
 	}
@@ -536,6 +602,12 @@ func (p *Prefs) normalize() {
 	}
 	if !(p.FontSize >= 12 && p.FontSize <= 28) {
 		p.FontSize = 0
+	}
+	if p.AssistantReadingSize() == DefaultAssistantFontSize {
+		p.AssistantFontSize = 0
+	}
+	if p.AssistantFollowMode() == AssistantScrollSmart {
+		p.AssistantScrollMode = ""
 	}
 	if !(p.LineHeight >= 1.2 && p.LineHeight <= 2.2) {
 		p.LineHeight = 0

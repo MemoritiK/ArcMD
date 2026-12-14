@@ -27,6 +27,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/agentmcp"
 	"github.com/Ciao1019/ArcMD/internal/cards"
 	"github.com/Ciao1019/ArcMD/internal/clipper"
+	"github.com/Ciao1019/ArcMD/internal/comments"
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
 	"github.com/Ciao1019/ArcMD/internal/history"
@@ -46,7 +47,7 @@ import (
 )
 
 // Version is ArcMD's version, which plugins' engines are checked against.
-const Version = "0.8.4"
+const Version = "0.9.0"
 
 // Config says where ArcMD keeps its files.
 type Config struct {
@@ -62,6 +63,8 @@ type Config struct {
 	// documents and clears it once the first frame completes so a crash during
 	// restore does not trap subsequent launches in a crash loop.
 	StartupGuard bool
+	// Phone uses the touch shell and its local onboarding instead of desktop services.
+	Phone bool
 }
 
 // DefaultConfig returns the user's usual places: the system's
@@ -225,6 +228,9 @@ type App struct {
 	home     spaceHomeState
 	// qa is the panel of questions about the space (qa.go).
 	qa qaState
+	// rightPanelShown is the animated width of whichever right-side dock (QA or comments) is visible.
+	rightPanelShown float32
+	lastRightPanel  uint8
 	// pager is the strip of spaces the sidebar pages along (spaceswitch.go),
 	// and pageTrees the folders of the spaces it shows beside the active
 	// one; now and reduceMotion are this frame's clock and the system's
@@ -462,12 +468,17 @@ func New(cfg Config) (*App, error) {
 		a.notify("读取偏好设置失败，本次使用默认设置且不会覆盖原文件。%v", err)
 	}
 	a.systemLanguage = "zh-Hans"
+	if cfg.Phone {
+		a.systemLanguages = mygo.App.PreferredLanguages()
+		a.systemLanguage = i18n.Pick(a.systemLanguages)
+	}
 	a.applyLanguage()
 	st, err := a.store.Load()
 	if err != nil {
 		return nil, err
 	}
 	a.state = st
+	a.configureCommentTrash()
 	a.migrateLegacySpaces()
 	if p := a.searchCachePath(); p != "" {
 		if ix, err := search.LoadCache(p); err == nil {
@@ -489,7 +500,9 @@ func New(cfg Config) (*App, error) {
 			return nil, err
 		}
 	}
-	a.startUpdates()
+	if !cfg.Phone {
+		a.startUpdates()
+	}
 	a.initPlugins()
 	a.reloadPlugins()
 	a.syncTree()
@@ -543,7 +556,7 @@ func New(cfg Config) (*App, error) {
 	}
 	// The tour shows until it was seen once. Preferences that cannot be
 	// saved could not remember that, and would show it at every launch.
-	if !a.prefs.TourSeen && !a.prefsBroken {
+	if !cfg.Phone && !a.prefs.TourSeen && !a.prefsBroken {
 		a.startTour()
 	}
 	return a, nil
@@ -551,6 +564,9 @@ func New(cfg Config) (*App, error) {
 
 // firstRun makes the Personal space with a welcome document.
 func (a *App) firstRun() error {
+	if a.cfg.Phone {
+		return a.firstPhoneSpace()
+	}
 	root := filepath.Join(a.cfg.DocumentsDir, "Personal")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return err
@@ -1372,11 +1388,12 @@ func (a *App) showIn(sp *space.Space, rel string, shown ...func(*document)) bool
 	if !a.confirmNavigation(func() { a.openIn(sp, rel, shown...) }) {
 		return false
 	}
+	prev := a.doc
 	if a.split != nil && a.doc != nil && !a.paneNavigation {
 		a.suspendSplit()
+	} else {
+		a.rememberReadingPosition(prev)
 	}
-	prev := a.doc
-	a.rememberReadingPosition(prev)
 	a.syncOpen() // the document left, if pinned, stays open
 	activeSp := a.state.ActiveSpace()
 	var cached *document
@@ -1390,11 +1407,15 @@ func (a *App) showIn(sp *space.Space, rel string, shown ...func(*document)) bool
 		}
 	}
 	if resident := a.residentDocument(sp.ID, rel); resident != nil {
-		if !resident.dirty() && resident.diskText != text {
+		if !resident.hasUnsavedChanges() && resident.diskText != text {
 			replacement := a.openDoc(sp, rel, text, resident.source)
 			if resident.isPDF() && replacement.isPDF() {
+				zoom, fit := resident.pdf.ViewState()
 				page, frac := resident.pdf.Position()
+				replacement.pdf.RestoreViewState(zoom, fit)
 				replacement.pdf.RestorePosition(page, frac)
+			} else if resident.isWhiteboard() && replacement.isWhiteboard() {
+				replacement.board.PreserveViewport(resident.board)
 			} else if resident.isBook() && replacement.isBook() {
 				ch, sy := resident.book.Position()
 				replacement.book.RestorePosition(ch, sy)
@@ -1589,8 +1610,12 @@ func (a *App) reload() {
 	}
 	next := a.openDoc(a.doc.space, rel, text, source)
 	if a.doc.isPDF() && next.isPDF() {
+		zoom, fit := a.doc.pdf.ViewState()
 		page, frac := a.doc.pdf.Position()
+		next.pdf.RestoreViewState(zoom, fit)
 		next.pdf.RestorePosition(page, frac)
+	} else if a.doc.isWhiteboard() && next.isWhiteboard() {
+		next.board.PreserveViewport(a.doc.board)
 	} else if a.doc.isBook() && next.isBook() {
 		ch, sy := a.doc.book.Position()
 		next.book.RestorePosition(ch, sy)
@@ -1598,6 +1623,11 @@ func (a *App) reload() {
 		next.book.ShowSource = a.doc.book.ShowSource
 	} else if a.doc.isMDZ() && next.isMDZ() {
 		next.mdz.preserveFrom(a.doc.mdz)
+	} else if a.doc.ed != nil && next.ed != nil {
+		next.ed.Scroll.SetY(a.doc.ed.Scroll.Y())
+		if source && next.source {
+			next.previewScroll.SetY(a.doc.previewScroll.Y())
+		}
 	}
 	a.search.writeSeq++
 	next.savedSeq = a.search.writeSeq
@@ -1712,7 +1742,7 @@ func isUntitled(name string) bool {
 // by hand keeps its name. A title taken by another file is numbered.
 func (a *App) followTitle() {
 	d := a.doc
-	if d == nil || d.isWhiteboard() || d.isPDF() || d.isBook() || d.isMDZ() || d.isDatabase() || d.space.IsExternal() || d.loadErr != nil || d.conflict || d.missing || !vault.IsDocument(d.rel) || d.dirty() {
+	if d == nil || d.isWhiteboard() || d.isPDF() || d.isBook() || d.isMDZ() || d.isDatabase() || d.space.IsExternal() || d.loadErr != nil || d.conflict || d.missing || !vault.IsDocument(d.rel) || d.hasUnsavedChanges() {
 		return
 	}
 	if d.sourceModeComposing() {
@@ -1962,6 +1992,20 @@ func (a *App) movedImpl(sp *space.Space, from, to string, refreshTree, relinkSec
 		delete(sp.ExternalFiles, from)
 	}
 	_ = history.Move(a.historyRoot(sp), from, to)
+	if !sp.IsExternal() {
+		var cErr error
+		if vault.IsDocument(from) && vault.IsDocument(to) {
+			cErr = comments.RenameDoc(sp.Root, from, sp.Root, to)
+		} else {
+			cErr = comments.MoveDir(sp.Root, from, sp.Root, to)
+			if cErr == nil {
+				cErr = comments.RenameDoc(sp.Root, from, sp.Root, to)
+			}
+		}
+		if cErr != nil {
+			a.notify("迁移评论失败：%v", cErr)
+		}
+	}
 	a.state.Renamed(sp.ID, from, to)
 	a.invalidateResolvedImages()
 	a.invalidateConflictsCache()
@@ -2010,8 +2054,14 @@ func (a *App) renameTreeInPlace(sp *space.Space, from, to string) {
 	}
 	node.Name = path.Base(to)
 	node.Path = to
-	*parent = append(*parent, node)
-	sortTreeNodes(*parent)
+	if sp.SortOf(parentDir(to)) == "name" {
+		// Only this title changed. Its siblings are still in natural order.
+		i, _ := slices.BinarySearchFunc(*parent, node, compareNodeTitles)
+		*parent = slices.Insert(*parent, i, node)
+	} else {
+		*parent = append(*parent, node)
+		sortTreeNodes(*parent)
+	}
 
 	a.docs = a.docs[:0]
 	var walk func([]*vault.Node)
@@ -2082,17 +2132,6 @@ func (a *App) switchSpaceOnly(id string) bool {
 	a.home.justCaptured = ""
 	from := a.pagerShown(a.now)
 	if cur := a.state.ActiveSpace(); cur != nil {
-		if a.split != nil {
-			for _, p := range a.split.panes {
-				if p != nil {
-					a.rememberReadingPositionNoSave(p.doc)
-				}
-			}
-		}
-		a.rememberReadingPositionNoSave(a.doc)
-		if a.readingPosDirty {
-			a.saveReadingPositions()
-		}
 		a.session(cur.ID).doc = a.doc
 		a.session(cur.ID).splitShown = a.split != nil
 	}
@@ -2142,7 +2181,7 @@ func (a *App) restoreSpaceSession(sp *space.Space) {
 	// would discard its only reference if a watcher hasn't seen a deletion yet.
 	if d := session.doc; d != nil && d.hasLiveEdits() {
 		a.doc, session.doc = d, nil
-		if !d.saving && d.dirty() {
+		if !d.saving && d.hasUnsavedChanges() {
 			a.checkDisk()
 		}
 		if d.space == sp {
@@ -2244,12 +2283,19 @@ func (a *App) trash(rel string) {
 	if a.autosaveEnabled() && !a.flush() {
 		return
 	}
-	kept, ok := a.keepDeleted(sp.ID, sp.Name, sp.Root, rel)
+	kept, ok, commentArchID, kErr := a.keepDeletedChecked(sp.ID, sp.Name, sp.Root, rel)
+	if kErr != nil {
+		a.notify("将 %s 移到废纸篓失败：%v", path.Base(rel), kErr)
+		return
+	}
 	a.releasePDFHandles(sp, rel)
 	if err := a.trashDocOrItem(sp, rel, p); err != nil {
 		a.reopenResidentPDFs(sp, rel)
 		if ok {
 			a.bin.Forget(kept)
+		}
+		if !sp.IsExternal() && commentArchID != "" {
+			comments.DiscardTrashBackup(sp.Root, commentArchID)
 		}
 		a.notify("将 %s 移到废纸篓失败。%v", path.Base(rel), err)
 		return

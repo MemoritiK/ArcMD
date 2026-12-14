@@ -144,8 +144,7 @@ type Editor struct {
 	preferredX                                     float32
 	vertical                                       bool
 	lastInput                                      time.Time
-	dragID                                         string
-	dropIndex                                      int
+	dragID, dropID                                 string
 	resizing                                       *columnHandle
 	resizeX                                        float32
 	menuOpen                                       bool
@@ -372,6 +371,14 @@ type Editor struct {
 	codeScrollX                 map[string]float32
 	codeBarDrag                 string
 	codeBarGrab                 float32
+	comments                    []CommentSpan
+	commentHoverID              string
+	commentHoverBadge           string
+	commentBadges               []commentBadgeHit
+	onCommentSelection          func(CommentSelection)
+	onCommentClick              func(string, ui.Rect)
+	onCommentBlockClick         func(string, ui.Rect)
+	onCommentHover              func(string)
 	codeMaxHeight               float32
 	imageMaxHeight              float32
 	codeExpanded                map[string]bool
@@ -406,8 +413,10 @@ type Editor struct {
 
 	motion          motionState
 	dragStartY      float32
-	dragY           float32
+	dragX, dragY    float32
 	dragActive      bool
+	imgDrag         imageDragState
+	handleImageDrop imageDropTarget
 	inlineMath      inlineMathEdit
 	inlineValidBox  tex.Box
 	inlineValidID   string
@@ -425,8 +434,12 @@ type Editor struct {
 	scrollGlide     scrollGlideState
 	unfoldPending   bool
 	taskAnim        map[string]time.Time
-	imageEnter      imageEnterState
+	imageEnters     map[string]imageEnterEntry
 	captionedImages map[string]bool
+	inImageRow      bool
+	imageRowID      string
+	imageRowCol     int
+	imageRowCount   int
 	scrollBounds    ui.Rect
 	surfaceReserve  float32
 	uiTextCache     map[uiTextCacheKey]*textlayout.TextLayout
@@ -532,6 +545,7 @@ type decoration struct {
 	// visible without focus.
 	column         *document.Block
 	empty          bool
+	imageRow       bool
 	mermaidHidden  bool
 	mermaidWellOff float32
 	boardEditing   bool
@@ -722,7 +736,9 @@ type columnHandle struct {
 	col            int
 	x, y, h, width float32
 	widths         []float32
+	equalWidths    []float32
 	isColumns      bool
+	isImageRow     bool
 	yApplied       float64
 }
 
@@ -889,6 +905,9 @@ type Options struct {
 	// action is one of "polish", "rewrite", "translate", "summarize", or "ask";
 	// selection is the editor's current SelectedText() (empty when collapsed).
 	OnAskAssistant func(action, selection string)
+	// PluginMenuItems returns plugin-contributed editor context menu items for
+	// the current selection state (hasSelection is true when Anchor != Caret).
+	PluginMenuItems func(hasSelection bool) []PluginMenuItem
 	// Outline opens the outline beside the page; SetOutline, when set,
 	// shows the outline's buttons and keeps what the reader picks. Without
 	// it the page has no outline, as in thumbnails.
@@ -965,6 +984,12 @@ type Options struct {
 	RelatedCards     func() []RelatedCardItem
 	OpenRelatedCard  func(item RelatedCardItem)
 	CardGeneration   uint64
+	// Comments overlay, margin badges, and selection trigger callbacks.
+	Comments            []CommentSpan
+	OnCommentSelection  func(CommentSelection)
+	OnCommentClick      func(threadID string, anchor ui.Rect)
+	OnCommentBlockClick func(blockID string, anchor ui.Rect)
+	OnCommentHover      func(threadID string)
 }
 
 func New(markdown string) *Editor { return FromOwnedDocument(ImportMarkdown(markdown)) }
@@ -980,7 +1005,7 @@ func FromOwnedDocument(doc *document.Document) *Editor {
 
 func newEditorWithBuffer(buf *Buffer) *Editor {
 	// The color button starts out as a yellow highlighter.
-	e := &Editor{Buffer: buf, cache: make(map[string]cachedShape), images: make(map[string]ImageResource), dropIndex: -1, lastAnnotation: "wavy",
+	e := &Editor{Buffer: buf, cache: make(map[string]cachedShape), images: make(map[string]ImageResource), lastAnnotation: "wavy",
 		wiki: wikiState{dismissed: -1}, complete: completion{dismissed: -1}}
 	buf.OnChange = func() {
 		e.RefreshResources()
@@ -1238,6 +1263,11 @@ func View(e *Editor, o Options) ui.Element {
 		e.header.pickCover = o.PickCover
 		e.bookmarks.marks, e.bookmarks.toggle, e.bookmarks.label, e.bookmarks.key = o.Bookmarks, o.ToggleBookmark, o.LabelBookmark, o.BookmarkKey
 		e.reserved = o.Reserved
+		e.comments = slices.Clone(o.Comments)
+		e.onCommentSelection = o.OnCommentSelection
+		e.onCommentClick = o.OnCommentClick
+		e.onCommentBlockClick = o.OnCommentBlockClick
+		e.onCommentHover = o.OnCommentHover
 
 		if cb := o.SetOutline; cb != nil {
 			o.SetOutline = func(open bool) { mount.options.Outline = open; cb(open) }
@@ -1385,6 +1415,21 @@ func View(e *Editor, o Options) ui.Element {
 					_, hoveredEndParagraph := e.hoveredEndParagraph()
 					_, hoveredFold := e.foldControlAt(px, py)
 					hoveredToggle := hoveredFold || e.hoveredToggleSummary(px, py)
+					hoveredCommentBadge, _, hasCommentBadge := "", ui.Rect{}, false
+					hoveredCommentID := ""
+					if inside {
+						hoveredCommentBadge, _, hasCommentBadge = e.commentBadgeAt(px, py)
+						if !hasCommentBadge {
+							hoveredCommentID, _ = e.commentAtPoint(px, py)
+						}
+					}
+					prevBadge := e.commentHoverBadge
+					prevCommentHover := e.commentHoverID
+					e.commentHoverBadge = hoveredCommentBadge
+					e.commentHoverID = hoveredCommentID
+					if prevCommentHover != hoveredCommentID && e.onCommentHover != nil {
+						e.onCommentHover(hoveredCommentID)
+					}
 					cursor := s.CursorText
 					switch {
 					case e.dragging:
@@ -1393,6 +1438,8 @@ func View(e *Editor, o Options) ui.Element {
 						cursor = s.CursorResizeEW
 					case e.dragID != "" || e.tableDrag.holding || e.tableColDrag.holding || e.blocks.marquee || e.codeBarDrag != "" || e.codeVBarDrag != "":
 						cursor = s.CursorDefault
+					case hasCommentBadge:
+						cursor = s.CursorPointer
 					case hoveredDirectLink || hoveredToggle:
 						cursor = s.CursorPointer
 					case !e.ReadOnly && e.hoveredNumberedMarker() != nil:
@@ -1421,6 +1468,8 @@ func View(e *Editor, o Options) ui.Element {
 					curCoverHover := !e.ReadOnly && !e.header.moving && e.hovered(e.header.coverRect, 0)
 					return prevHeaderShown != curHeaderShown ||
 						prevCoverHover != curCoverHover ||
+						prevBadge != hoveredCommentBadge ||
+						prevCommentHover != hoveredCommentID ||
 						(e.bookmarks.toggle != nil && prevBookmark != e.hoveredBookmarkID()) ||
 						(o.PreviewWiki != nil && (e.wikiHover.open || e.wikiHover.name != "" || (inside && e.wikiAtPoint(px, py) != "")))
 				}
@@ -1739,7 +1788,7 @@ func View(e *Editor, o Options) ui.Element {
 					h := &e.header
 					return metadataState{h.fmRect, h.fmBarH, e.zoomFactor(), h.fmEditing, h.fmCollapsed, e.ReadOnly, e.hideFrontmatter, e.Doc.Frontmatter, !h.fmCopiedAt.IsZero() && c.Now().Sub(h.fmCopiedAt) < 1500*time.Millisecond}
 				}, func(metadataState) { e.frontmatterControls() })
-				e.imageControls(&o)
+				e.imageControls(surface, &o)
 				e.mountEmbeddedControls(o, mount)
 				e.mountEmbedGrips(gripItems)
 			})
@@ -2411,7 +2460,7 @@ func (e *Editor) blockLayouter(o Options, leafOf func(string) document.Leaf, hid
 		if b.Kind == "columns" {
 			prev := inColumns
 			inColumns = true
-			h := e.layoutColumns(b, x, y, w, hidden, blockLayout)
+			h := e.layoutColumns(b, x, y, w, hidden, o, blockLayout)
 			inColumns = prev
 			return h
 		}
@@ -3045,6 +3094,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 					return
 				}
 				e.paintAnnotations(p, shiftedBounds, r, true)
+				e.paintRowComments(p, bounds, r, dx, dy, scrollX, scrollY)
 				textColor := t.Text
 				if r.quoteItem != nil || r.leaf.Block.Kind == "image" && e.imageCaptionID != r.leaf.Block.ID {
 					textColor = e.page.Caption
@@ -3122,6 +3172,7 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 	paintRowPass(false)
 	if !e.printing {
 		e.paintCodeCardOverlays(p, bounds, t, plan, false)
+		e.paintCommentBadges(p, bounds)
 	}
 	if plan.active && !e.printing {
 		card := ui.Rect{
@@ -3198,9 +3249,15 @@ func (e *Editor) paint(p *ui.Painter, bounds ui.Rect, t *ui.Theme, caret bool) {
 			p.Icon(iconPlus, ui.Rect{X: pr.X + 4, Y: pr.Y + 4, W: 16, H: 16}, t.TextMuted.Alpha(.7))
 		}
 	}
-	if e.dragID != "" && !plan.active && e.dropIndex >= 0 && e.dropIndex < len(e.handles) {
-		y := bounds.Y + e.indexedHandle(e.dropIndex).top - 4
-		p.Fill(ui.Rect{X: bounds.X + e.padding, Y: y - 1, W: e.bodyWidth(), H: 2}, t.Accent, 1)
+	if e.dragID != "" && !plan.active && e.handleImageDrop.mode == imageDropNone {
+		if ti := e.handleIndex(e.dropID); ti >= 0 {
+			y := bounds.Y + e.indexedHandle(ti).top - 4
+			p.Fill(ui.Rect{X: bounds.X + e.padding, Y: y - 1, W: e.bodyWidth(), H: 2}, t.Accent, 1)
+		}
+	}
+	e.paintImageDragOverlay(p, bounds, t)
+	if !e.printing {
+		e.paintActiveColumnResizer(p, bounds)
 	}
 	if e.fileOver >= 0 {
 		e.paintFileDropPreview(p, bounds, t)
@@ -3738,10 +3795,15 @@ func (e *Editor) structuralPointer(ev canvasinput.Event) bool {
 			resize := *e.indexedResizer(ri)
 			if math.Abs(float64(ev.X-resize.x)) < 5 && ev.Y >= resize.y && ev.Y <= resize.y+resize.h {
 				if ev.Clicks >= 2 && resize.col >= 0 && resize.col+1 < len(resize.widths) {
-					widths := append([]float32(nil), resize.widths...)
-					half := (widths[resize.col] + widths[resize.col+1]) * 0.5
-					widths[resize.col], widths[resize.col+1] = half, half
-					e.Engine.SetWidths(resize.id, widths)
+					if resize.isImageRow {
+						e.seedImageMotion(nil)
+						e.Engine.SetWidths(resize.id, nil)
+					} else {
+						widths := append([]float32(nil), resize.widths...)
+						half := (widths[resize.col] + widths[resize.col+1]) * 0.5
+						widths[resize.col], widths[resize.col+1] = half, half
+						e.Engine.SetWidths(resize.id, widths)
+					}
 					e.resizing = nil
 					e.resizeMoved = false
 					return true
@@ -3766,8 +3828,9 @@ func (e *Editor) structuralPointer(ev canvasinput.Event) bool {
 				if !e.blockSelected(h.id) {
 					e.clearBlocks()
 				}
-				e.dragID, e.dropIndex = h.id, h.index
-				e.dragStartY, e.dragY, e.dragActive = ev.Y, ev.Y, false
+				e.dragID, e.dropID = h.id, h.id
+				e.dragStartY, e.dragX, e.dragY, e.dragActive = ev.Y, ev.X, ev.Y, false
+				e.handleImageDrop = imageDropTarget{}
 				return true
 			}
 		}
@@ -3782,57 +3845,70 @@ func (e *Editor) structuralPointer(ev canvasinput.Event) bool {
 			if abs32(ev.X-e.resizing.x) > 8 {
 				e.resizeMoved = true
 			}
+			if e.resizing.isImageRow {
+				e.ready = false
+			}
 			return true
 		}
 		if ev.Kind == canvasinput.PointerUp {
 			r := e.resizing
 			widths := append([]float32(nil), r.widths...)
-			delta, _ := clampedResizeDelta(r, e.resizeX, e.resizeMoved)
-			widths[r.col] += delta
-			widths[r.col+1] -= delta
-			e.Engine.SetWidths(r.id, widths)
+			delta, _, equalSnap := clampedResizeDeltaEx(r, e.resizeX, e.resizeMoved)
+			if r.isImageRow && equalSnap {
+				e.seedImageMotion(nil)
+				e.Engine.SetWidths(r.id, nil)
+			} else {
+				widths[r.col] += delta
+				widths[r.col+1] -= delta
+				e.Engine.SetWidths(r.id, widths)
+			}
 			e.resizing = nil
 			e.resizeMoved = false
+			e.ready = false
 			return true
 		}
 	}
 	if e.dragID != "" {
 		if ev.Kind == canvasinput.PointerMove {
-			e.dragY = ev.Y
+			e.dragX, e.dragY = ev.X, ev.Y
 			if !e.dragActive && abs32(ev.Y-e.dragStartY) > 4 {
 				e.dragActive = true
 			}
+			e.handleImageDrop = imageDropTarget{}
+			if e.dragActive && !(len(e.blocks.ids) > 1 && e.blockSelected(e.dragID)) {
+				if blk := e.blockByID(e.dragID); isPictureBlock(blk) {
+					cand := e.resolveImageDropTarget(e.dragID, ev.X, ev.Y)
+					if cand.mode == imageDropSide || cand.mode == imageDropInRow {
+						e.handleImageDrop = cand
+					}
+				}
+			}
 			if idx := sort.Search(len(e.handles), func(i int) bool { return e.indexedHandle(i).top-6 > ev.Y }) - 1; idx >= 0 {
-				e.dropIndex = e.handles[idx].index
+				e.dropID = e.handles[idx].id
 			} else if len(e.handles) > 0 {
-				e.dropIndex = e.handles[0].index
+				e.dropID = e.handles[0].id
 			}
 			return true
 		}
 		if ev.Kind == canvasinput.PointerUp {
-			old := 0
-			for _, h := range e.handles {
-				if h.id == e.dragID {
-					old = h.index
+			if !e.dragActive {
+				e.menuOpen, e.menuID, e.menuSub = true, e.dragID, ""
+				e.menuScroll = scrollPosition{}
+			} else if e.handleImageDrop.mode == imageDropSide || e.handleImageDrop.mode == imageDropInRow {
+				e.applyImageDropTarget(e.dragID, e.handleImageDrop, ui.Rect{})
+			} else if plan := e.currentDragPlan(); plan.active {
+				e.commitBlockDragMotion(plan)
+				if plan.insertAt >= 0 {
+					// Even one handle can own a whole folded section.
+					ids := []string{e.dragID}
+					if plan.first != plan.last {
+						ids = e.BlockSelection()
+					}
+					e.Engine.MoveBlocks(ids, plan.insertAt)
 				}
 			}
-			switch {
-			case !e.dragActive && old == e.dropIndex:
-				e.menuOpen, e.menuID, e.menuSub = true, e.dragID, ""
-
-				e.menuScroll = scrollPosition{}
-			case old == e.dropIndex:
-				e.commitBlockDragMotion()
-			case len(e.blocks.ids) > 1 && e.blockSelected(e.dragID):
-				// The selected blocks go together, before the block the line
-				// shows.
-				e.commitBlockDragMotion()
-				e.Engine.MoveBlocks(e.BlockSelection(), e.dropIndex)
-			default:
-				e.commitBlockDragMotion()
-				e.Engine.MoveBlock(e.dragID, e.dropIndex)
-			}
-			e.dragID, e.dragActive = "", false
+			e.dragID, e.dropID, e.dragActive = "", "", false
+			e.handleImageDrop = imageDropTarget{}
 			e.Focus()
 			return true
 		}

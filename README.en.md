@@ -6,8 +6,8 @@
 
 [简体中文](README.md) · English
 
-<a href="mygo.json"><img src="https://img.shields.io/badge/version-0.8.4-F21158" alt="Version 0.8.4"></a>
-<img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-F25F11" alt="macOS, Windows and Linux">
+<a href="mygo.json"><img src="https://img.shields.io/badge/version-0.9.0-F21158" alt="Version 0.9.0"></a>
+<img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Android-F25F11" alt="macOS, Windows, Linux and Android">
 <a href="https://github.com/egoist/mygo"><img src="https://img.shields.io/badge/built%20with-Go%20%2B%20MyGo-00ADD8?logo=go&amp;logoColor=white" alt="Built natively with Go and MyGo"></a>
 <a href=".github/workflows/build.yml"><img src="https://img.shields.io/badge/CI-GitHub%20Actions-2088ff?logo=githubactions&amp;logoColor=white" alt="CI workflow configuration"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-C912D6" alt="MIT License"></a>
@@ -25,9 +25,9 @@
 
 <a href="https://github.com/Ciao1019/ArcMD/releases"><img src="docs/images/download-macos-en.svg" height="56" alt="Download ArcMD for macOS — Apple Silicon and Intel, .dmg"></a>
 <a href="https://github.com/Ciao1019/ArcMD/releases"><img src="docs/images/download-windows-en.svg" height="56" alt="Download ArcMD for Windows — x64 installer and ZIP"></a>
-<a href="https://github.com/Ciao1019/ArcMD/releases"><img src="docs/images/download-linux-en.svg" height="56" alt="Download ArcMD for Linux — x64 and ARM64, DEB and TAR.GZ"></a>
+<a href="https://github.com/Ciao1019/ArcMD/releases"><img src="docs/images/download-linux-en.svg" height="56" alt="Download ArcMD for Linux — AppImage, DEB and TAR.GZ for x64 and ARM64"></a>
 
-<sub>The current version is 0.8.4. The buttons open the releases page, or you can <a href="#build-from-source">build from source</a>.</sub>
+<sub>The current version is 0.9.0. The buttons open the releases page, or you can <a href="#build-from-source">build from source</a>.</sub>
 
 <br><br>
 
@@ -171,16 +171,26 @@ Download prebuilt packages from [GitHub Releases](https://github.com/Ciao1019/Ar
 
 | Platform | Architectures | Packages |
 | --- | --- | --- |
-| macOS | Apple Silicon, Intel | `.dmg` (currently ad-hoc signed, not notarized) |
+| macOS | Apple Silicon, Intel | `.dmg` (Developer ID signed and notarized) |
 | Windows | x64 | Installer `.exe`, portable `.zip` (currently unsigned) |
-| Linux | x64 | `.deb`, `.tar.gz`, Arch Linux `.pkg.tar.zst` |
-| Linux | ARM64 | `.deb`, `.tar.gz` |
+| Linux | x64 | `.AppImage`, `.deb`, `.tar.gz`, Arch Linux `.pkg.tar.zst` |
+| Linux | ARM64 | `.AppImage`, `.deb`, `.tar.gz` |
+| Android | ARM64 | `.apk` |
+
+**Linux AppImage** requires GTK 4.14 or later on the host. Download the file for your processor (`amd64` for x64 or `arm64` for ARM64), save it as `ArcMD.AppImage`, and run these commands in that directory.
+
+```sh
+chmod +x ArcMD.AppImage
+./ArcMD.AppImage
+```
+
+If FUSE is unavailable, run `./ArcMD.AppImage --appimage-extract-and-run`. To update, quit ArcMD, replace the file with the new AppImage and make it executable again.
 
 > macOS `.dmg`, Windows `.exe`/`.zip`, and Linux `.tar.gz` portable installs support signed in-app automatic updates. Linux `.deb` and Arch Linux `.pkg.tar.zst` installs are managed by the system package manager and should be upgraded by installing the new package via `dpkg`/`apt` or `pacman`.
 
 ### Build from source
 
-Requires **Go 1.27.3** or newer (`GOTOOLCHAIN=auto` downloads the matching toolchain automatically):
+Requires **Go 1.27.5** or newer (`GOTOOLCHAIN=auto` downloads the matching toolchain automatically):
 
 ```sh
 git clone https://github.com/Ciao1019/ArcMD.git

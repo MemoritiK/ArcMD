@@ -520,6 +520,13 @@ type inlineImageContext struct {
 	origin ui.Rect
 }
 
+// PluginMenuItem is one plugin command contributed to the editor context menu.
+type PluginMenuItem struct {
+	Label string
+	Group string // adjacent items with different group names are separated
+	Run   func()
+}
+
 type bodyMenuRowOpts struct {
 	iconTint s.Color
 	shortcut string
@@ -612,6 +619,9 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 			}
 		}
 
+		// Anchor horizontally so the menu can use the full window height
+		// even when the selection is near the vertical midpoint.
+		panel.Style(s.Overflow(s.Scroll))
 		mainPill := NewGlassMenuPanel(panel, contextMenuRadius)
 		styleGlassMenuPanel(panel, contextMenuWidth, pal, func(p *ui.Painter, r ui.Rect) { mainPill.Paint(p, r, pal.highlight) })
 		curPill := mainPill
@@ -695,7 +705,7 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 					if name == "" {
 						name = imageName(src)
 					}
-					e.openImageLightbox(name, imgCtx.res, imgCtx.origin, src, o)
+					e.openImageLightbox("", name, imgCtx.res, imgCtx.origin, src, o)
 				})
 			} else if isRemote && o.ReloadImage != nil {
 				hasViewGroup = true
@@ -979,6 +989,14 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 			glassMenuSeparator(pal)
 		}
 
+		if e.onCommentSelection != nil && e.CanCommentSelection() {
+			commentRow, _ := menuRow(m.Item(), iconMessageSquareText, s.Color{}, i18n.T("添加批注"), (Combo{Mods: ui.Cmd | ui.Alt, Key: ui.KeyC}).Label(), false, false)
+			commentRow.OnClick(func() {
+				e.TriggerCommentSelection()
+			})
+			glassMenuSeparator(pal)
+		}
+
 		// Clipboard actions.
 		if !e.ReadOnly {
 			cut, _ := menuRow(m.Item(), iconScissors, s.Color{}, i18n.T("剪切"), (Combo{Mods: ui.Cmd, Key: ui.KeyX}).Label(), !hasSelection, false)
@@ -1067,6 +1085,30 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 				askItem, _ := menuRow(m.Item(), iconLaser, s.Color{}, i18n.T("向助手提问…"), "", false, false)
 				askItem.OnClick(func() {
 					o.OnAskAssistant("ask", "")
+				})
+			}
+		}
+
+		pluginMenuFn := o.PluginMenuItems
+		if e.mount != nil && e.mount.options.PluginMenuItems != nil {
+			pluginMenuFn = e.mount.options.PluginMenuItems
+		}
+		if pluginMenuFn != nil {
+			if pluginItems := pluginMenuFn(e.Anchor != e.Caret); len(pluginItems) > 0 {
+				glassMenuSeparator(pal)
+				submenu(iconPlugins, i18n.T("插件"), func(m *ui.MenuParts) {
+					for i, item := range pluginItems {
+						if i > 0 && item.Group != pluginItems[i-1].Group {
+							glassMenuSeparator(pal)
+						}
+						it, _ := menuRow(m.Item(), nil, s.Color{}, item.Label, "", false, false)
+						run := item.Run
+						it.OnClick(func() {
+							if run != nil {
+								run()
+							}
+						})
+					}
 				})
 			}
 		}
@@ -1185,5 +1227,5 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 			}
 			e.Focus()
 		})
-	})
+	}, ui.Placement{Side: ui.SideRight})
 }

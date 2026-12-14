@@ -23,6 +23,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/mdz"
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
+	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/spacefs"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
@@ -117,6 +118,47 @@ type qaState struct {
 	sessionLists       map[string][]agent.SessionSummary
 	listsLoaded        map[string]bool
 	deletedSessions    map[string]bool
+
+	// inputFocused counts currently focused text inputs inside the non-modal
+	// AI Assistant panel so sibling single-key shortcuts (such as Space Desk's
+	// N/C) unmount while typing in the assistant.
+	inputFocused *ui.Signal[int]
+}
+
+func (a *App) qaInputFocusSignal() *ui.Signal[int] {
+	if a.qa.inputFocused == nil {
+		a.qa.inputFocused = ui.NewSignal(0)
+	}
+	return a.qa.inputFocused
+}
+
+func (a *App) qaInputFocused() bool {
+	return a.qa.focusInput || a.qaInputFocusSignal().Get() > 0
+}
+
+func (a *App) trackQAInputFocus(el ui.Element) {
+	sig := a.qaInputFocusSignal()
+	focused := false
+	set := func(on bool) {
+		if on == focused {
+			return
+		}
+		focused = on
+		if on {
+			sig.Set(sig.Peek() + 1)
+		} else if cur := sig.Peek(); cur > 0 {
+			sig.Set(cur - 1)
+		}
+	}
+	ui.Effect(func() { set(el.Focused()) })
+	ui.OnCleanup(func() { set(false) })
+}
+
+type qaWheelGlide struct {
+	active    bool
+	remaining float32
+	lastAt    time.Time
+	cancel    func()
 }
 
 // qaSession is one space's conversation.
@@ -133,9 +175,20 @@ type qaSession struct {
 	cancel    context.CancelFunc
 	list      *ui.ListElement[qaRow, qaRow]
 	scroll    *ui.ScrollState
+	wheel     qaWheelGlide
 	rows      []qaRow
 	rowState  []qaRowsState
 	preview   qaPreviewState
+}
+
+func (s *qaSession) cancelWheel() {
+	if s == nil {
+		return
+	}
+	if s.wheel.cancel != nil {
+		s.wheel.cancel()
+	}
+	s.wheel = qaWheelGlide{}
 }
 
 func (s *qaSession) running() bool {
@@ -603,11 +656,19 @@ func (a *App) toggleQA() {
 		a.peekLeave = time.Time{}
 		a.qa.open = true
 		a.qa.focusInput = true
+		if a.doc != nil {
+			a.doc.commentsOpen = false
+			a.doc.commentsPopoverOpen = false
+		}
 		a.modelChanged()
 		return
 	}
 	a.qa.open = !a.qa.open
 	a.qa.focusInput = a.qa.open
+	if a.qa.open && a.doc != nil {
+		a.doc.commentsOpen = false
+		a.doc.commentsPopoverOpen = false
+	}
 	a.modelChanged()
 }
 
@@ -626,12 +687,18 @@ func (a *App) askQA() {
 func (a *App) ask(spaceID, question string) {
 	defer a.modelChanged()
 	s := a.qaSession(spaceID)
+	if a.prefs.AssistantFollowMode() == prefs.AssistantScrollAlways {
+		s.cancelWheel()
+		if s.list == nil {
+			s.scroll = nil
+		} else {
+			// Resume following before the new rows are laid out. ScrollToEnd
+			// here would ask MyGo for the previous last row instead.
+			s.list.FollowEnd()
+		}
+	}
 	turn := &qaTurn{question: question, start: len(s.history), running: true}
 	s.turns = append(s.turns, turn)
-	if s.list != nil {
-		s.list.FollowEnd()
-		s.list.ScrollToEnd()
-	}
 	if err := a.qaReady(); err != nil {
 		turn.running, turn.err = false, err
 		return

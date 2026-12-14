@@ -620,6 +620,73 @@ func TestTrayAndCloseBehaviorRoundTrip(t *testing.T) {
 	}
 }
 
+func TestAssistantFontSizeBoundariesAndOlderPrefs(t *testing.T) {
+	s := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+	for _, tc := range []struct {
+		raw  string
+		want float32
+	}{
+		{`{"version":1,"fontSize":18,"pageZoom":1.8}`, DefaultAssistantFontSize},
+		{`{"version":1,"assistantFontSize":12}`, MinAssistantFontSize},
+		{`{"version":1,"assistantFontSize":28}`, MaxAssistantFontSize},
+		{`{"version":1,"assistantFontSize":29}`, DefaultAssistantFontSize},
+		{`{"version":1,"assistantFontSize":-100}`, DefaultAssistantFontSize},
+	} {
+		if err := os.WriteFile(s.Path, []byte(tc.raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		p, err := s.Load()
+		if err != nil || p.AssistantReadingSize() != tc.want {
+			t.Fatalf("%s: size=%v err=%v", tc.raw, p.AssistantReadingSize(), err)
+		}
+	}
+}
+
+func TestAssistantScrollModePrefs(t *testing.T) {
+	s := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+	for _, tc := range []struct {
+		raw, saved string
+		mode       AssistantScrollMode
+	}{
+		{"", "", AssistantScrollSmart},
+		{"smart", "", AssistantScrollSmart},
+		{"always", "always", AssistantScrollAlways},
+		{"manual", "manual", AssistantScrollManual},
+		{"unexpected", "", AssistantScrollSmart},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			payload := "{\"version\":1}"
+			if tc.raw != "" {
+				payload = "{\"version\":1,\"assistantScrollMode\":\"" + tc.raw + "\"}"
+			}
+			if err := os.WriteFile(s.Path, []byte(payload), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			p, err := s.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := p.AssistantFollowMode(); got != tc.mode {
+				t.Fatalf("parsed mode = %q, want %q", got, tc.mode)
+			}
+			if err := s.Save(p); err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(s.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.saved == "" {
+				if strings.Contains(string(b), "assistantScrollMode") {
+					t.Fatalf("the default mode should be omitted: %s", b)
+				}
+			} else if !strings.Contains(string(b), "\"assistantScrollMode\": \""+tc.saved+"\"") {
+				t.Fatalf("nondefault mode not persisted: %s", b)
+			}
+		})
+	}
+}
+
 func TestSidebarAutoPeekDefaultAndRoundTrip(t *testing.T) {
 	s := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
 	p, err := s.Load()
@@ -641,5 +708,55 @@ func TestSidebarAutoPeekDefaultAndRoundTrip(t *testing.T) {
 	got, err = s.Load()
 	if err != nil || got.NoSidebarAutoPeek {
 		t.Fatalf("saved false roundtrip = %v, err=%v", got.NoSidebarAutoPeek, err)
+	}
+}
+
+func TestAISendShortcutPrefs(t *testing.T) {
+	for _, tc := range []struct {
+		raw        AISendShortcut
+		wantStored AISendShortcut
+		wantMode   AISendShortcut
+	}{
+		{"", "", AISendEnter},
+		{AISendEnter, "", AISendEnter},
+		{AISendCmdEnterMultiline, AISendCmdEnterMultiline, AISendCmdEnterMultiline},
+		{AISendCmdEnter, AISendCmdEnter, AISendCmdEnter},
+		{"unexpected", "", AISendEnter},
+	} {
+		store := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+		if err := store.Save(&Prefs{AI: AI{SendShortcut: tc.raw}}); err != nil {
+			t.Fatalf("save %q: %v", tc.raw, err)
+		}
+		data, err := os.ReadFile(store.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), `"sendShortcut"`) != (tc.wantStored != "") {
+			t.Fatalf("unexpected serialized shortcut for %q: %s", tc.raw, data)
+		}
+		got, err := store.Load()
+		if err != nil {
+			t.Fatalf("load %q: %v", tc.raw, err)
+		}
+		if got.AI.SendShortcut != tc.wantStored || got.AI.EffectiveSendShortcut() != tc.wantMode {
+			t.Fatalf("raw=%q: got stored=%q mode=%q, want stored=%q mode=%q",
+				tc.raw, got.AI.SendShortcut, got.AI.EffectiveSendShortcut(), tc.wantStored, tc.wantMode)
+		}
+	}
+}
+
+func TestAISendShortcutLoadUnknownValue(t *testing.T) {
+	store := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+	const raw = `{"version":1,"ai":{"model":"local","sendShortcut":"future-mode","writePolicy":"ask"}}`
+	if err := os.WriteFile(store.Path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.AI.SendShortcut != "" || p.AI.EffectiveSendShortcut() != AISendEnter ||
+		p.AI.Model != "local" || p.AI.WritePolicy != AIWriteAsk {
+		t.Fatalf("unexpected normalization: %+v", p.AI)
 	}
 }
