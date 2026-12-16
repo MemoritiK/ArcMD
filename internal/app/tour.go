@@ -414,11 +414,20 @@ func (a *App) tourView() {
 			holeOpen.Set(b2f(has))
 		})
 		tl := tourColors(a.look)
+		ui.Effect(func() {
+			x.Get()
+			y.Get()
+			width.Get()
+			height.Get()
+			holeOpen.Get()
+			fade.Get()
+			scrim.Repaint()
+		})
 		scrim.Draw(func(p *ui.Painter, r ui.Rect) {
-			paintTourScrim(p, r, ui.Rect{X: x.Get(), Y: y.Get(), W: width.Get(), H: height.Get()}, holeOpen.Get(), fade.Get(), tl, t.since, a.reduceMotion)
+			paintTourScrim(p, r, ui.Rect{X: x.Peek(), Y: y.Peek(), W: width.Peek(), H: height.Peek()}, holeOpen.Peek(), fade.Peek(), tl, t.since, a.reduceMotion)
 		})
 		scrim.Children(func() {
-			th := documentTheme(a.paperDark)
+			th := a.withUIFont(documentTheme(a.paperDark), "system-ui")
 			card := ui.Themed(th).Key("tour-card").Role(ui.RoleGroup).
 				Style(style.Radius(18), style.Background(th.Background), style.BorderWidth(1), style.BorderColor(th.Border.Alpha(0.7)),
 					style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 48, Color: black.Alpha(0.3)}), style.Overflow(style.Clip),

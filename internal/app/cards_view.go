@@ -337,7 +337,7 @@ func (a *App) libraryCardResults(t *ui.Theme, activeSpaceID string) {
 		}
 
 		// Compute available width for responsive masonry columns.
-		totalW := a.libraryWidth(c.Size().Get().Width) - libraryRail - 40
+		totalW := a.libraryWidth(c.Size().Peek().Width) - libraryRail - 40
 		if selectedCard != nil && totalW < 680 {
 			a.libraryCardDetail(t, *selectedCard, totalW)
 			return
@@ -676,7 +676,7 @@ func (a *App) cardBodyPreview(t *ui.Theme, c cards.Card, size, line float32, ink
 	if len(doc.Blocks) == 0 {
 		return
 	}
-	options := editor.Options{Theme: t, FontSize: size, LineHeight: line, FontFamily: a.prefs.BodyFamily(),
+	options := editor.Options{Theme: t, FontSize: size, LineHeight: line, FontFamily: a.prefs.BodyFamily(), CodeFontFamily: a.prefs.CodeFamily(), FontRevision: a.fonts.revision,
 		LoadImage: func(url string) editor.ImageResource {
 			if data, staged := preview.draftAssets[url]; staged {
 				return decodeImageBytes(data, true)

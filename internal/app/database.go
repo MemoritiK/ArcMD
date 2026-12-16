@@ -366,6 +366,7 @@ func (a *App) syncDatabaseEditsToDocs(sp *space.Space, dbDoc *document, store *d
 	a.flushDatabaseEditsToDocs(sp, dbDoc, store, affectedPaths)
 	a.refreshOpenDatabases(sp.ID)
 	a.refreshSearch()
+	a.modelChanged()
 }
 
 func (a *App) flushDatabaseEditsToDocs(sp *space.Space, dbDoc *document, store *database.Store, affectedPaths []string) {
@@ -527,6 +528,50 @@ func (a *App) followDatabaseRecordMove(sp *space.Space, from, to string) {
 	}
 }
 
+func (a *App) renameDatabaseTitle(sp *space.Space, dbDoc *document, newTitle string) error {
+	name := strings.TrimSpace(newTitle)
+	if name == "" || sp == nil || sp.IsExternal() || dbDoc == nil || !dbDoc.isDatabase() {
+		return nil
+	}
+	rel := dbDoc.rel
+	if name == vault.Title(rel) {
+		if err := dbDoc.dbView.Store.SetTitle(name); err != nil {
+			a.notify("重命名 %s 失败。%v", path.Base(rel), err)
+			return err
+		}
+		if a.autosaveEnabled() {
+			_ = dbDoc.writeDatabase(false)
+		}
+		a.syncDatabaseEditsToDocs(sp, dbDoc, dbDoc.dbView.Store, nil)
+		return nil
+	}
+	if a.autosaveEnabled() && !a.flush() {
+		return errors.New("save failed")
+	}
+	rel = dbDoc.rel
+	sources := a.renameSources(sp, rel)
+	to, err := a.renameWithResources(sp, rel, name)
+	if err != nil {
+		a.notify("重命名 %s 失败。%v", path.Base(rel), err)
+		return err
+	}
+	if to != rel {
+		a.moved(sp, rel, to)
+		if vault.IsDocument(rel) {
+			a.relinkDoc(sp, rel, to, sources)
+		}
+	}
+	finalTitle := vault.Title(dbDoc.rel)
+	if finalTitle != "" && dbDoc.dbView.Store.Database() != nil && dbDoc.dbView.Store.Database().Title != finalTitle {
+		_ = dbDoc.dbView.Store.SetTitle(finalTitle)
+	}
+	a.syncDatabaseEditsToDocs(sp, dbDoc, dbDoc.dbView.Store, nil)
+	if a.autosaveEnabled() {
+		_ = dbDoc.writeDatabase(false)
+	}
+	return nil
+}
+
 func (a *App) followOpenDocMove(sp *space.Space, from, to string) {
 	for p, od := range a.openDocs {
 		if od != nil && od.space == sp && under(od.rel, from) {
@@ -630,7 +675,8 @@ func (a *App) trashDatabaseBackingPath(sp *space.Space, rel string) bool {
 		return false
 	}
 	a.releasePDFHandles(sp, rel)
-	if err := a.trashDocOrItem(sp, rel, p); err != nil {
+	itemTrashPath, assetsTrashPath, err := a.trashDocOrItemResult(sp, rel, p)
+	if err != nil {
 		a.reopenResidentPDFs(sp, rel)
 		if ok {
 			a.bin.Forget(kept)
@@ -641,6 +687,7 @@ func (a *App) trashDatabaseBackingPath(sp *space.Space, rel string) bool {
 		a.notify("将 %s 移到废纸篓失败。%v", path.Base(rel), err)
 		return false
 	}
+	a.recordOSTrashPaths(&kept, ok, itemTrashPath, assetsTrashPath)
 	for _, d := range a.residentDocuments() {
 		if d.space == sp && within(d.rel, rel) {
 			if d == a.dbPeek.doc {
@@ -693,6 +740,14 @@ func (a *App) databaseOptionsForStore(sp *space.Space, store *database.Store, db
 		OnChanged: func(affected []string) {
 			a.syncDatabaseEditsToDocs(sp, dbDoc, store, affected)
 		},
+		OnRenameTitle: func() func(string) error {
+			if ro || dbDoc == nil || !dbDoc.isDatabase() || !vault.IsDatabase(dbDoc.rel) {
+				return nil
+			}
+			return func(newTitle string) error {
+				return a.renameDatabaseTitle(sp, dbDoc, newTitle)
+			}
+		}(),
 		OnAfterCreate: func(rec *database.Record) {
 			if dbDoc != nil {
 				dbDoc.dbDirtySnapshot = true
@@ -755,7 +810,7 @@ func (a *App) databaseOptionsForStore(sp *space.Space, store *database.Store, db
 			a.refreshOpenDatabases(spaceIDOf(sp))
 		},
 		OnOpenURL: func(rawURL string) {
-			if rawURL != "" && a.win != nil {
+			if ui.SafeToOpen(rawURL) && a.win != nil {
 				mygo.Shell.OpenExternal(rawURL)
 			}
 		},
@@ -945,6 +1000,9 @@ func (a *App) openRecordPeek(dbDoc *document, store *database.Store, sp *space.S
 	if rec.Path == "" {
 		a.dbPeek.doc = nil
 		if a.dbPeek.inlineEd == nil || a.dbPeek.inlineTargetID != rec.ID {
+			if a.dbPeek.inlineEd != nil {
+				a.dbPeek.inlineEd.ClearImages()
+			}
 			a.dbPeek.inlineEd = editor.New(rec.Body)
 			a.dbPeek.inlineEdVer = a.dbPeek.inlineEd.Version()
 		}
@@ -952,6 +1010,9 @@ func (a *App) openRecordPeek(dbDoc *document, store *database.Store, sp *space.S
 		a.dbPeek.inlineTargetID = rec.ID
 		a.dbPeek.lastDocVer = 0
 		return
+	}
+	if a.dbPeek.inlineEd != nil {
+		a.dbPeek.inlineEd.ClearImages()
 	}
 	a.dbPeek.inlineEd = nil
 	a.dbPeek.inlineEdVer = 0
@@ -1009,6 +1070,9 @@ func (a *App) closeRecordPeek() {
 	a.dbPeek.recordID = ""
 	a.dbPeek.inlineBody = ""
 	a.dbPeek.inlineTargetID = ""
+	if a.dbPeek.inlineEd != nil {
+		a.dbPeek.inlineEd.ClearImages()
+	}
 	a.dbPeek.inlineEd = nil
 	a.dbPeek.inlineEdVer = 0
 	a.dbPeek.editingTitle = false
@@ -1119,12 +1183,17 @@ func (a *App) databaseWorkspace(d *document, cardWidth float32) {
 				type peekContentKey struct {
 					recordID string
 					doc      *document
+					store    *database.Store
 				}
 				var last peekContentKey
 				ui.DynamicOn(func() peekContentKey {
 					a.watchModel()
 					if a.dbPeek.open && a.dbPeek.dbDoc == d && a.dbPeek.mode == dbview.OpenSidePeek && a.dbPeek.recordID != "" {
-						last = peekContentKey{recordID: a.dbPeek.recordID, doc: a.dbPeek.doc}
+						var st *database.Store
+						if d.dbView != nil {
+							st = d.dbView.Store
+						}
+						last = peekContentKey{recordID: a.dbPeek.recordID, doc: a.dbPeek.doc, store: st}
 					}
 					return last
 				}, func(k peekContentKey) {
@@ -1165,7 +1234,29 @@ func (a *App) databasePeekModal() {
 		}
 		panel.Children(func() {
 			ui.Themed(dt).Key("db-center-peek-theme").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Background(style.Transparent)).Children(func() {
-				a.databasePeekContent(d, 760)
+				type centerPeekKey struct {
+					dbDoc    *document
+					recordID string
+					doc      *document
+					store    *database.Store
+				}
+				var last centerPeekKey
+				ui.DynamicOn(func() centerPeekKey {
+					a.watchModel()
+					if a.dbPeek.open && a.dbPeek.mode == dbview.OpenCenterPeek && a.dbPeek.dbDoc != nil && a.dbPeek.recordID != "" {
+						var st *database.Store
+						if a.dbPeek.dbDoc.dbView != nil {
+							st = a.dbPeek.dbDoc.dbView.Store
+						}
+						last = centerPeekKey{dbDoc: a.dbPeek.dbDoc, recordID: a.dbPeek.recordID, doc: a.dbPeek.doc, store: st}
+					}
+					return last
+				}, func(k centerPeekKey) {
+					if k.dbDoc == nil || k.recordID == "" {
+						return
+					}
+					a.databasePeekContent(k.dbDoc, 760)
+				})
 			})
 		})
 	})
@@ -1184,18 +1275,46 @@ func (a *App) databasePeekContent(dbDoc *document, width float32) {
 		return
 	}
 
+	cleanedUp := false
+	storeRev := ui.NewSignal(uint64(0))
+	initialRev, cancelRev := store.ObserveRevision(func(next uint64) {
+		c.Post(func() {
+			if cleanedUp || !a.dbPeek.open || a.dbPeek.dbDoc != dbDoc || a.dbPeek.recordID != rec.ID {
+				return
+			}
+			if store.Record(a.dbPeek.recordID) == nil {
+				a.closeRecordPeek()
+				return
+			}
+			storeRev.Set(next)
+		})
+	})
+	storeRev.Set(initialRev)
+	ui.OnCleanup(func() {
+		cleanedUp = true
+		cancelRev()
+	})
+
 	opts := a.databaseOptionsFor(dbDoc)
 
 	// Peek header bar with mode switcher (Side / Center / Full Page) & Close.
 	ui.Row().Key("peek-header").Style(style.Height(40), style.Padding(0, 12, 0, 16), style.Gap(6), style.Align(style.Center), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
-		title := rec.Title
-		if title == "" {
-			title = vault.Title(rec.Path)
-		}
-		if title == "" {
-			title = i18n.T("无标题")
-		}
-		ui.Text(title).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+		ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+			ui.DynamicOn(storeRev.Get, func(uint64) {
+				cur := store.Record(a.dbPeek.recordID)
+				title := ""
+				if cur != nil {
+					title = cur.Title
+					if title == "" {
+						title = vault.Title(cur.Path)
+					}
+				}
+				if title == "" {
+					title = i18n.T("无标题")
+				}
+				ui.Text(title).Style(style.FontSize(13), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+			})
+		})
 
 		iconButton("peek-side", iconSidebar, i18n.T("侧边预览"), i18n.T("侧边预览"), a.dbPeek.mode == dbview.OpenSidePeek).Style(style.Width(26), style.Height(26)).OnClick(func() {
 			if a.dbPeek.mode != dbview.OpenSidePeek {
@@ -1220,24 +1339,35 @@ func (a *App) databasePeekContent(dbDoc *document, width float32) {
 	})
 
 	// Editable, multi-line wrapping title below the compact header bar.
-	db := store.SchemaSnapshot()
-	var tp *database.Property
-	if db != nil {
-		tp = db.TitleProperty()
-	}
-	displayTitle := strings.TrimSpace(rec.Title)
-	if displayTitle == "" {
-		displayTitle = vault.Title(rec.Path)
-	}
-	if displayTitle == "" {
-		displayTitle = i18n.T("无标题")
+	type peekTitleKey struct {
+		editing bool
+		rev     uint64
 	}
 	ui.Box().Key("peek-title:" + rec.ID).Style(style.Padding(12, 16, 4, 16)).Children(func() {
-		ui.DynamicOn(func() bool {
+		ui.DynamicOn(func() peekTitleKey {
 			a.watchModel()
-			return a.dbPeek.editingTitle && tp != nil && !opts.ReadOnly
-		}, func(editing bool) {
-			if editing {
+			db := store.SchemaSnapshot()
+			var tp *database.Property
+			if db != nil {
+				tp = db.TitleProperty()
+			}
+			editing := a.dbPeek.editingTitle && tp != nil && !opts.ReadOnly
+			rev := uint64(0)
+			if !editing {
+				rev = storeRev.Get()
+			}
+			return peekTitleKey{editing: editing, rev: rev}
+		}, func(k peekTitleKey) {
+			cur := store.Record(a.dbPeek.recordID)
+			if cur == nil {
+				return
+			}
+			db := store.SchemaSnapshot()
+			var tp *database.Property
+			if db != nil {
+				tp = db.TitleProperty()
+			}
+			if k.editing && tp != nil {
 				commitTitle := func() {
 					if !a.dbPeek.editingTitle {
 						return
@@ -1245,8 +1375,8 @@ func (a *App) databasePeekContent(dbDoc *document, width float32) {
 					next := strings.TrimSpace(a.dbPeek.titleDraft)
 					a.dbPeek.editingTitle = false
 					a.dbPeek.titleDraft = ""
-					if next != rec.Title {
-						affected, err := store.SetCell(rec.ID, tp.ID, database.TextValue(next))
+					if next != cur.Title {
+						affected, err := store.SetCell(cur.ID, tp.ID, database.TextValue(next))
 						if err != nil {
 							a.notify("%v", err)
 							return
@@ -1269,12 +1399,23 @@ func (a *App) databasePeekContent(dbDoc *document, width float32) {
 					AutoFocus().Label(tp.Name)
 				return
 			}
-			titleRow := ui.Box().Key("peek-title-btn:"+rec.ID).Style(style.Padding(2, 4), style.Radius(6))
+			displayTitle := strings.TrimSpace(cur.Title)
+			if displayTitle == "" {
+				displayTitle = vault.Title(cur.Path)
+			}
+			if displayTitle == "" {
+				displayTitle = i18n.T("无标题")
+			}
+			titleRow := ui.Box().Key("peek-title-btn:"+cur.ID).Style(style.Padding(2, 4), style.Radius(6))
 			if tp != nil && !opts.ReadOnly {
 				titleRow.Style(style.Cursor(style.CursorText), style.Hover(style.Background(style.Palette.Text.Alpha(0.04)))).
 					Role(ui.RoleButton).Label(i18n.T("重命名"))
 				titleRow.OnClick(func() {
-					a.dbPeek.titleDraft = rec.Title
+					if latest := store.Record(a.dbPeek.recordID); latest != nil {
+						a.dbPeek.titleDraft = latest.Title
+					} else {
+						a.dbPeek.titleDraft = cur.Title
+					}
 					a.dbPeek.editingTitle = true
 					a.modelChanged()
 				})
@@ -1317,23 +1458,45 @@ func (a *App) databasePeekContent(dbDoc *document, width float32) {
 	}
 
 	// Inline database record body Markdown editor.
-	if a.dbPeek.inlineEd == nil || a.dbPeek.inlineTargetID != rec.ID {
-		a.dbPeek.inlineEd = editor.New(a.dbPeek.inlineBody)
-		a.dbPeek.inlineEdVer = a.dbPeek.inlineEd.Version()
-		a.dbPeek.inlineTargetID = rec.ID
-	}
-	a.dbPeek.inlineEd.SetReadOnly(opts.ReadOnly)
-	edOpts := a.editorOptionsFor(max(float32(220), width-24), false, dbDoc)
-	edOpts.OnDocumentChange = func() { a.syncInlinePeekBody() }
-	edOpts.Outline = false
-	edOpts.SetOutline = nil
-	edOpts.Minimap = false
-	edOpts.FullWidth = true
-	edOpts.HideFrontmatter = true
-	edOpts.ShowWordBadge = false
-	edOpts.Column = max(float32(220), width-36)
 	ui.Column().Key("peek-inline-body").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
-		editor.View(a.dbPeek.inlineEd, edOpts)
+		ui.DynamicOn(func() *editor.Editor {
+			a.watchModel()
+			_ = storeRev.Get()
+			if cleanedUp || !a.dbPeek.open || a.dbPeek.dbDoc != dbDoc || a.dbPeek.recordID != rec.ID || a.dbPeek.doc != nil {
+				return nil
+			}
+			if a.dbPeek.inlineEd == nil || a.dbPeek.inlineTargetID != rec.ID {
+				if a.dbPeek.inlineEd != nil {
+					a.dbPeek.inlineEd.ClearImages()
+				}
+				a.dbPeek.inlineEd = editor.New(a.dbPeek.inlineBody)
+				a.dbPeek.inlineEdVer = a.dbPeek.inlineEd.Version()
+				a.dbPeek.inlineTargetID = rec.ID
+			} else if cur := store.Record(rec.ID); cur != nil && cur.Body != a.dbPeek.inlineBody {
+				a.dbPeek.inlineBody = cur.Body
+				if a.dbPeek.inlineEd != nil {
+					a.dbPeek.inlineEd.ClearImages()
+				}
+				a.dbPeek.inlineEd = editor.New(a.dbPeek.inlineBody)
+				a.dbPeek.inlineEdVer = a.dbPeek.inlineEd.Version()
+			}
+			return a.dbPeek.inlineEd
+		}, func(ed *editor.Editor) {
+			if ed == nil {
+				return
+			}
+			ed.SetReadOnly(opts.ReadOnly)
+			edOpts := a.editorOptionsFor(max(float32(220), width-24), false, dbDoc)
+			edOpts.OnDocumentChange = func() { a.syncInlinePeekBody() }
+			edOpts.Outline = false
+			edOpts.SetOutline = nil
+			edOpts.Minimap = false
+			edOpts.FullWidth = true
+			edOpts.HideFrontmatter = true
+			edOpts.ShowWordBadge = false
+			edOpts.Column = max(float32(220), width-36)
+			editor.View(ed, edOpts)
+		})
 	})
 }
 
@@ -1715,9 +1878,11 @@ func (a *App) databaseViewTree(sp *space.Space, n *vault.Node, depth int, live b
 	}
 
 	col := ui.Column().Key("db-views:" + sp.ID + "/" + n.Path).Style(style.Gap(1))
+	tr := &ui.Transition{Animation: listAnim, Position: true, Opacity: true, Pose: true, ExitDuration: 140 * time.Millisecond, ExitEase: ui.EaseOut}
 	if a.sidebarRowMatchEnabled(live, false) {
-		col.Style(ui.Animate(&ui.Transition{Match: sidebarRowMatch{sp.ID, "db-views", n.Path}, Animation: listAnim, Position: true}))
+		tr.Match = sidebarRowMatch{sp.ID, "db-views", n.Path}
 	}
+	col.Style(style.Of(ui.Animate(tr), style.Enter(style.Y(-6), style.Opacity(0)), style.Exit(style.Y(-6), style.Opacity(0))))
 	col.Children(func() {
 		for _, v := range views {
 			vw := v

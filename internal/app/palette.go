@@ -15,6 +15,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/search"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/uistate"
 	"github.com/Ciao1019/ArcMD/internal/update"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/wiki"
@@ -972,7 +973,7 @@ func (a *App) paletteView() {
 		return
 	}
 
-	winW, winH := c.Size().Get().Width, c.Size().Get().Height
+	winW, winH := c.Size().Peek().Width, c.Size().Peek().Height
 	width := min(float32(560), winW-80)
 	var bounds ui.Rect
 	if p.pane != nil && p.pane.bounds.W > 0 {
@@ -1007,6 +1008,7 @@ func (a *App) paletteView() {
 					run(res[min(p.index, len(res)-1)])
 				}
 			})
+			var paletteScroll uistate.ScrollPosition
 			type listState struct {
 				query, confirm   string
 				index            int
@@ -1034,9 +1036,9 @@ func (a *App) paletteView() {
 					ui.Text(empty).Style(style.TextColor(t.TextMuted), style.Padding(10, 12))
 					return
 				}
-				ui.ScrollView().Key("palette-results").Style(style.MaxHeight(max(80, winH-190)), style.MinHeight(0)).Children(func() {
+				ui.ScrollView().Key("palette-results").TrackScroll(paletteScroll.Track()).Style(style.MaxHeight(max(80, winH-190)), style.MinHeight(0)).Children(func() {
 					for i, act := range res {
-						row := ui.Row().Key(i).Style(style.Gap(10), style.Padding(7, 12), style.Radius(7), style.Align(style.Center), style.Cursor(style.CursorPointer)).Label(act.title)
+						row := ui.Row().Key(fmt.Sprintf("%s:%s:%d", act.kind, act.title, i)).Style(style.Gap(10), style.Padding(7, 12), style.Radius(7), style.Align(style.Center), style.Cursor(style.CursorPointer)).Label(act.title)
 						confirming := act.danger && p.confirm == act.title
 						renamingMark := act.bookmark != nil && p.renameOn && sameBookmark(p.renaming, *act.bookmark)
 						if confirming {
@@ -1131,6 +1133,12 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 		numberingLabel = "关闭标题编号"
 	}
 	cmd(i18n.T(numberingLabel), "", after(func() { ed.SetHeadingNumbering(numbering) }))
+	listNumbering := !ed.Doc.ListNumbering
+	listNumberingLabel := "开启多级列表编号"
+	if !listNumbering {
+		listNumberingLabel = "关闭多级列表编号"
+	}
+	cmd(i18n.T(listNumberingLabel), "", after(func() { ed.SetListNumbering(listNumbering) }))
 	for _, n := range []int{500, 1000, 2000, 3000, 5000} {
 		cmd(fmt.Sprintf(i18n.T("字数目标：%d 字"), n), "", after(func() { ed.SetGoal(n) }))
 	}
@@ -1202,6 +1210,7 @@ func (a *App) editorActions(cmd func(string, string, func())) {
 	cmd(i18n.T("下移行"), a.keyLabel("move-line-down"), after(func() { ed.MoveLines(1) }))
 	cmd(i18n.T("插入链接…"), "", ed.EditLink)
 	cmd(i18n.T("下划线"), a.keyLabel("underline"), after(func() { ed.Wrap("_") }))
+	cmd(i18n.T("高亮"), a.keyLabel("highlight"), after(func() { ed.Wrap("==") }))
 	cmd(i18n.T("清除样式"), a.keyLabel("clear-format"), after(ed.ClearFormatting))
 	cmd(i18n.T("插入表格"), "", after(func() { ed.Engine.Insert(model.Table(3, 3)) }))
 	cmd(i18n.T("插入双栏"), "", after(func() { ed.Engine.Insert(model.Columns()) }))

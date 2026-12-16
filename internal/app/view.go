@@ -46,7 +46,12 @@ func (a *App) View() {
 			a.pointer.Set(windowPointer{})
 		}
 	})
-	a.now, a.reduceMotion = c.Now(), c.Preferences().ReduceMotion
+	a.now = c.Now()
+	a.reduceMotion = ui.Untrack(func() bool { return c.Preferences().ReduceMotion })
+	ui.Watch(func() bool { return c.Preferences().ReduceMotion }, func(v, _ bool) {
+		a.reduceMotion = v
+		a.modelChanged()
+	})
 	a.windowWidth = c.Size().Peek().Width
 	ui.Watch(func() float32 { return c.Size().Get().Width }, func(w, _ float32) {
 		a.windowWidth = w
@@ -54,12 +59,13 @@ func (a *App) View() {
 		a.modelChanged()
 	})
 	a.syncOpen()
-	initialChrome := a.updateWindowTheme(c, c.Theme())
+	initialChrome := a.updateWindowTheme(c, ui.Untrack(func() *ui.Theme { return c.Theme() }))
 	chrome := ui.NewSignalFunc(initialChrome, func(a, b *ui.Theme) bool { return reflect.DeepEqual(a, b) })
 	lookRev := ui.NewSignal(uint64(0))
 	ui.OnCleanup(func() {
 		a.stopStyleConfigPoll()
 		if a.mainCtx == c {
+			a.heapTrim.stop()
 			a.mainCtx = nil
 		}
 		if a.cancelMaintenance != nil {
@@ -90,6 +96,7 @@ func (a *App) View() {
 		reduced  bool
 	}
 	ui.Watch(func() appearance { return appearance{a.watchModel(), c.Theme(), c.Preferences().ReduceMotion} }, func(v, _ appearance) {
+		prevDocDark := a.docTheme != nil && a.docTheme.Dark
 		a.now, a.reduceMotion = c.Now(), v.reduced
 		prevLook := a.look
 		next := a.updateWindowTheme(c, v.base)
@@ -98,6 +105,8 @@ func (a *App) View() {
 		}
 		if !reflect.DeepEqual(chrome.Peek(), next) {
 			chrome.Set(next)
+			a.modelChanged()
+		} else if prevDocDark != (a.docTheme != nil && a.docTheme.Dark) {
 			a.modelChanged()
 		}
 		a.maintainWindow(c)
@@ -282,11 +291,28 @@ func (a *App) pointerPosition() (float32, float32, bool) {
 	return p.x, p.y, p.inside
 }
 
+func (a *App) withUIFont(t *ui.Theme, fallback string) *ui.Theme {
+	if t == nil {
+		return nil
+	}
+	f := a.prefs.UIFamily()
+	if f == "" {
+		f = fallback
+	}
+	if t.Font == f {
+		return t
+	}
+	cp := *t
+	cp.Font = f
+	return &cp
+}
+
 func (a *App) baseTheme(c *ui.Context) *ui.Theme {
 	if a.docTheme != nil {
 		return a.docTheme
 	}
-	return c.Theme()
+	base := c.Theme()
+	return a.withUIFont(base, base.Font)
 }
 
 func (a *App) updateWindowTheme(c *ui.Context, base *ui.Theme) *ui.Theme {
@@ -294,6 +320,7 @@ func (a *App) updateWindowTheme(c *ui.Context, base *ui.Theme) *ui.Theme {
 	a.tourTheme()
 	sp := a.state.ActiveSpace()
 
+	base = a.withUIFont(base, base.Font)
 	a.docTheme = base
 	th := space.ThemeOf(sp)
 	if f := &a.spaceForm; f.open && (f.id == "" || sp != nil && f.id == sp.ID) {
@@ -392,10 +419,13 @@ func (a *App) maintainDocuments(c *ui.Context) {
 			a.followTitle()
 			a.syncExcerpts(a.doc)
 		})
-		if !visibleDocs[d] {
-			d.evictBackgroundImages()
-		} else if a.win != nil {
-			d.releaseShownImagePixels(c.Now())
+		if !visibleDocs[d] && !a.inWindow(d) {
+			d.suspendRendering()
+		} else {
+			d.suspendWhenUnmounted = false
+			if a.win != nil {
+				d.releaseShownImagePixels(c.Now())
+			}
 		}
 		if d.justSaved {
 			d.justSaved = false
@@ -860,7 +890,12 @@ func (a *App) documentContent(d *document, cardWidth float32) {
 		d.modeSwitchPending = false
 		if !a.reduceMotion {
 			d.modeAt = c.Now()
-			c.After(90*time.Millisecond, func() { d.modeAt = time.Time{} })
+			started := d.modeAt
+			c.After(90*time.Millisecond, func() {
+				if d.modeAt == started {
+					d.modeAt = time.Time{}
+				}
+			})
 			el.Style(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 90 * time.Millisecond, Ease: ui.EaseOut}, Opacity: true}), style.Enter(style.Opacity(.84)))
 		}
 	}
@@ -1102,7 +1137,7 @@ func (a *App) address(reserveDrag bool) {
 // toolbar.
 func iconButton(key string, icon *ui.SVG, label, tip string, disabled bool) ui.Element {
 	c := ui.Current()
-	return iconButtonWithTheme(c.Theme(), key, icon, label, tip, disabled)
+	return iconButtonWithTheme(ui.Untrack(func() *ui.Theme { return c.Theme() }), key, icon, label, tip, disabled)
 }
 
 func iconButtonWithTheme(t *ui.Theme, key string, icon *ui.SVG, label, tip string, disabled bool) ui.Element {

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"weak"
 
 	"github.com/Ciao1019/ArcMD/internal/database"
 	"github.com/Ciao1019/ArcMD/internal/editor"
@@ -85,7 +86,7 @@ type spaceHomeCacheKey struct {
 	writeSeq       uint64
 	indexedSeq     uint64
 	liveRev        uint64
-	indexPtr       *search.Index
+	indexPtr       weak.Pointer[search.Index]
 	year           int
 	yearDay        int
 	language       string
@@ -1130,6 +1131,15 @@ func (a *App) renderActionMorphOverlay(sp *space.Space, slot ui.Element, hasDocs
 				})
 
 			case homeMorphMenu:
+				menuIdx := ui.NewSignal(h.morphMenuIdx)
+				setMenuIdx := func(idx int) {
+					if len(actions) == 0 {
+						return
+					}
+					idx = max(0, min(idx, len(actions)-1))
+					h.morphMenuIdx = idx
+					menuIdx.Set(idx)
+				}
 				ui.Show(func() bool {
 					a.watchModel()
 					return !(a.preview.shown != nil && !a.preview.closing) && !a.modalBlocksSidebarKeys() && !a.qaInputFocused()
@@ -1141,28 +1151,33 @@ func (a *App) renderActionMorphOverlay(sp *space.Space, slot ui.Element, hasDocs
 					})
 					ui.Shortcut(0, ui.KeyDown, func() {
 						if !a.modalBlocksSidebarKeys() && !c.FocusTakesText() && len(actions) > 0 {
-							h.morphMenuIdx = (h.morphMenuIdx + 1) % len(actions)
+							setMenuIdx((menuIdx.Peek() + 1) % len(actions))
 						}
 					})
 					ui.Shortcut(0, ui.KeyUp, func() {
 						if !a.modalBlocksSidebarKeys() && !c.FocusTakesText() && len(actions) > 0 {
-							h.morphMenuIdx = (h.morphMenuIdx - 1 + len(actions)) % len(actions)
+							setMenuIdx((menuIdx.Peek() - 1 + len(actions)) % len(actions))
 						}
 					})
 					ui.Shortcut(0, ui.KeyHome, func() {
 						if !a.modalBlocksSidebarKeys() && !c.FocusTakesText() && len(actions) > 0 {
-							h.morphMenuIdx = 0
+							setMenuIdx(0)
 						}
 					})
 					ui.Shortcut(0, ui.KeyEnd, func() {
 						if !a.modalBlocksSidebarKeys() && !c.FocusTakesText() && len(actions) > 0 {
-							h.morphMenuIdx = len(actions) - 1
+							setMenuIdx(len(actions) - 1)
+						}
+					})
+					ui.Shortcut(0, ui.KeyEnter, func() {
+						if !a.modalBlocksSidebarKeys() && !c.FocusTakesText() && len(actions) > 0 {
+							a.setMorphView(homeMorphComposer, actions[menuIdx.Peek()].id)
 						}
 					})
 					for idx, act := range actions {
 						ui.Shortcut(0, act.key, func() {
 							if c.Modifiers() == 0 && !a.modalBlocksSidebarKeys() && !c.FocusTakesText() {
-								h.morphMenuIdx = idx
+								setMenuIdx(idx)
 								a.setMorphView(homeMorphComposer, act.id)
 							}
 						})
@@ -1183,21 +1198,34 @@ func (a *App) renderActionMorphOverlay(sp *space.Space, slot ui.Element, hasDocs
 					})
 
 					listBox := ui.Column().Key("morph-menu-list").Style(style.Gap(2)).Role(ui.RoleMenu).Label(i18n.T("快捷新建动作"))
-					hlY := ui.Spring(func() float32 { a.watchModel(); return float32(h.morphMenuIdx) * 54 }, ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: .08})
+					hlTarget := func() float32 { return float32(menuIdx.Get()) * 54 }
+					var hlY func() float32
+					if a.reduceMotion {
+						hlY = func() float32 { return float32(menuIdx.Peek()) * 54 }
+						ui.Effect(func() { menuIdx.Get(); listBox.Repaint() })
+					} else {
+						hlSpring := ui.Spring(hlTarget, ui.SpringOptions{Duration: 110 * time.Millisecond, Bounce: 0})
+						hlY = hlSpring.Peek
+						ui.Effect(func() { hlSpring.Get(); listBox.Repaint() })
+					}
 					listBox.Draw(func(p *ui.Painter, r ui.Rect) {
-						pill := ui.Rect{X: r.X, Y: r.Y + hlY.Get(), W: r.W, H: 52}
+						pill := ui.Rect{X: r.X, Y: r.Y + hlY(), W: r.W, H: 52}
 						p.Fill(pill, pal.subtleBg, 13)
 					})
 					listBox.Children(func() {
 						for idx, act := range actions {
 							item := act
 							i := idx
-							active := i == h.morphMenuIdx
+							active := func() bool { return menuIdx.Get() == i }
 							row := ui.Row().Key(fmt.Sprintf("morph-act-%d", item.id)).Style(style.Height(52), style.Padding(0, 10), style.Radius(13), style.Gap(11), style.Align(style.Center), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleMenuItem).Label(item.label)
 							row.OnHover(func(in bool) {
 								if in {
-									h.morphMenuIdx = i
-									a.modelChanged()
+									setMenuIdx(i)
+								}
+							})
+							row.OnFocus(func(focused bool) {
+								if focused {
+									setMenuIdx(i)
 								}
 							})
 							row.Children(func() {
@@ -1208,18 +1236,24 @@ func (a *App) renderActionMorphOverlay(sp *space.Space, slot ui.Element, hasDocs
 									ui.Text(item.label).Style(style.FontSize(13.5), style.FontWeight(600), style.TextColor(pal.ink), style.SingleLine(true))
 									ui.Text(item.desc).Style(style.FontSize(12), style.TextColor(pal.faint), style.SingleLine(true))
 								})
-								kbdBg := pal.morphTrackBg
-								kbdInk := pal.muted
-								if active {
-									kbdBg = pal.morphPillBg
-									kbdInk = pal.ink
+								kbdBg := func() style.Color {
+									if active() {
+										return pal.morphPillBg
+									}
+									return pal.morphTrackBg
+								}
+								kbdInk := func() style.Color {
+									if active() {
+										return pal.ink
+									}
+									return pal.muted
 								}
 								ui.Box().Style(style.Padding(2, 7), style.Radius(6), style.Background(kbdBg), style.NoShrink(true)).Children(func() {
 									ui.Text(item.shortcut).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(kbdInk), style.NoWrap(true))
 								})
 							})
 							row.OnClick(func() {
-								h.morphMenuIdx = i
+								setMenuIdx(i)
 								a.setMorphView(homeMorphComposer, item.id)
 							})
 						}
@@ -1819,11 +1853,12 @@ func (a *App) renderFolderCard(f spaceHomeFolder, rowIdx int, pal spaceDeskPalet
 	card := ui.Column().Key("folder:"+f.rel).Style(style.Padding(14, 0, 0, 0), style.Cursor(style.CursorPointer)).Focusable().Role(ui.RoleButton).Label(f.name)
 	over := hoverState(card)
 	lift := ui.AnimateTo(func() float32 { a.watchModel(); return b2f(over.Get() || h.openFolder == f.rel) }, homeFolderLiftAnim)
+	ui.Effect(func() { lift.Get(); card.Repaint() })
 	card.Draw(func(p *ui.Painter, r ui.Rect) {
 		// Top-left folder tab
 		p.Fill(ui.Rect{X: r.X + 14, Y: r.Y, W: 64, H: 20}, fc.tab, 8)
 		// Top-right peeking paper sheets
-		liftY := -3.5 * lift.Get()
+		liftY := -3.5 * lift.Peek()
 		sheet1 := ui.Rect{X: max(r.X+88, r.X+r.W-72), Y: r.Y + 4 + liftY, W: 34, H: 20}
 		sheet2 := ui.Rect{X: max(r.X+98, r.X+r.W-52), Y: r.Y + 2 + liftY*1.2, W: 34, H: 22}
 		p.Fill(sheet1, fc.paper, 5)
@@ -2212,7 +2247,7 @@ func (a *App) renderFolderSubTile(subRel string, itemCount, hueIdx int, pal spac
 	tile.Children(func() {
 		sheet := ui.Box().Key("sub-art").Style(style.Width(style.Percent(100)), style.Height(138), style.Padding(12, 0, 0, 0)).Draw(func(p *ui.Painter, r ui.Rect) {
 			p.Fill(ui.Rect{X: r.X + 8, Y: r.Y, W: 44, H: 14}, fc.tab, 6)
-			liftY := -3.5 * lift.Get()
+			liftY := -3.5 * lift.Peek()
 			p.Fill(ui.Rect{X: r.X + 14, Y: r.Y + 6 + liftY, W: max(20, r.W-28), H: 38}, fc.paper, 5)
 			body := ui.Rect{X: r.X, Y: r.Y + 12, W: r.W, H: max(40, r.H-12)}
 			p.FillGradient(body, ui.LinearGradient{
@@ -2223,11 +2258,12 @@ func (a *App) renderFolderSubTile(subRel string, itemCount, hueIdx int, pal spac
 				},
 			}, 12)
 			border := fc.edge
-			if over.Get() {
+			if over.Peek() {
 				border = fc.edgeActive
 			}
 			p.Border(body, border, 1, 12)
 		})
+		ui.Effect(func() { lift.Get(); over.Get(); sheet.Repaint() })
 		sheet.Children(func() {
 			ui.Column().Style(style.Grow(1), style.Padding(18, 12, 10, 12), style.Justify(style.End)).Children(func() {
 				ui.Textf(i18n.T("%d 项"), itemCount).Style(style.FontSize(11.5), style.FontWeight(550), style.TextColor(pal.muted))
@@ -2757,7 +2793,7 @@ func (a *App) ensureSpaceHomeData(sp *space.Space, now time.Time) spaceHomeData 
 		writeSeq:   a.search.writeSeq,
 		indexedSeq: a.search.indexedSeq,
 		liveRev:    a.search.liveRevision,
-		indexPtr:   ix,
+		indexPtr:   weak.Make(ix),
 		year:       now.Year(),
 		yearDay:    now.YearDay(),
 		language:   i18n.Language(),
@@ -2899,8 +2935,11 @@ func buildSpaceHomeData(sp *space.Space, ix *search.Index, now time.Time, captur
 				}
 				low := strings.ToLower(target)
 				if !existingTitles[low] && !unlinkedSeen[low] {
-					unlinkedSeen[low] = true
-					out.unlinked = append(out.unlinked, target)
+					// Wiki names and already-lowercase map keys are slices
+					// of txt. Keep neither tied to the full disk-backed page.
+					name := strings.Clone(target)
+					unlinkedSeen[strings.ToLower(name)] = true
+					out.unlinked = append(out.unlinked, name)
 				}
 			}
 		}
@@ -2909,7 +2948,8 @@ func buildSpaceHomeData(sp *space.Space, ix *search.Index, now time.Time, captur
 				low := strings.ToLower(tn)
 				tc := tagMap[low]
 				if tc == nil {
-					tc = &search.TagCount{Name: tn}
+					tc = &search.TagCount{Name: strings.Clone(tn)}
+					low = strings.ToLower(tc.Name)
 					tagMap[low] = tc
 					tagOrder = append(tagOrder, low)
 				}

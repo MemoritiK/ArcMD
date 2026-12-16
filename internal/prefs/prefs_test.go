@@ -45,18 +45,39 @@ func TestMinimapDefaultAndRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSourceSplitPrefsDefaultAndRoundTrip(t *testing.T) {
+	s := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
+	p, err := s.Load()
+	if err != nil || p.SourceSplit || p.SourceSplitSwapped {
+		t.Fatalf("source split defaults = (%v, %v), %v", p.SourceSplit, p.SourceSplitSwapped, err)
+	}
+	p.SourceSplit = true
+	p.SourceSplitSwapped = true
+	if err := s.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	q, err := s.Load()
+	if err != nil || !q.SourceSplit || !q.SourceSplitSwapped {
+		t.Fatalf("source split prefs did not round-trip: (%v, %v), %v", q.SourceSplit, q.SourceSplitSwapped, err)
+	}
+}
+
 func TestReadingPreferencesDefaultsAndRoundTrip(t *testing.T) {
 	s := Store{Path: filepath.Join(t.TempDir(), "prefs.json")}
 	p, _ := s.Load()
 	if p.ReadingSize() != 16 || p.ReadingLine() != 1.625 {
 		t.Fatal("reading defaults")
 	}
+	if p.DecodePastedURLs {
+		t.Fatal("URL decoding should default to off")
+	}
+	p.DecodePastedURLs = true
 	p.FontSize, p.LineHeight, p.NoAutoPair = 22, 1.9, true
 	if err := s.Save(p); err != nil {
 		t.Fatal(err)
 	}
 	q, err := s.Load()
-	if err != nil || q.FontSize != 22 || q.LineHeight != 1.9 || !q.NoAutoPair {
+	if err != nil || q.FontSize != 22 || q.LineHeight != 1.9 || !q.NoAutoPair || !q.DecodePastedURLs {
 		t.Fatal(q, err)
 	}
 	os.WriteFile(s.Path, []byte(`{"version":1,"fontSize":9999,"lineHeight":-2}`), 0600)
@@ -351,8 +372,11 @@ func TestSidebarWidthPrefs(t *testing.T) {
 }
 
 func TestNoDefaultTitleAndToolbarItemsNormalize(t *testing.T) {
-	if len(ValidToolbarItems) != 24 {
-		t.Fatalf("ValidToolbarItems len = %d; want 24", len(ValidToolbarItems))
+	if len(ValidToolbarItems) != 25 {
+		t.Fatalf("ValidToolbarItems len = %d; want 25", len(ValidToolbarItems))
+	}
+	if !IsValidToolbarItem("highlight") {
+		t.Fatal(`IsValidToolbarItem("highlight") = false; want true`)
 	}
 	for _, id := range ValidToolbarItems {
 		if !IsValidToolbarItem(id) {

@@ -27,13 +27,17 @@ import (
 // and footnotes, version 7 hand-drawn text annotations, version 8 toggle
 // blocks and the word goal, version 9 keyboard key marks, version 10 ordered
 // list start numbers, version 11 inline images, image heights, and text block
-// backgrounds, version 12 per-document heading numbering, and version 13
-// blockquotes with structured children. Older documents
+// backgrounds, version 12 per-document heading numbering, version 13
+// blockquotes with structured children, version 14 hierarchical list
+// numbering, and version 15 table cell vertical alignment. Older documents
 // are read and migrated in memory, and written back only when edited.
-const CurrentVersion = 13
+const CurrentVersion = 15
 
 // HeadingNumberingKey stores the page's numbering preference in Markdown frontmatter.
 const HeadingNumberingKey = "arcmd-heading-numbering"
+
+// ListNumberingKey stores the page's ordered-list numbering style in Markdown.
+const ListNumberingKey = "arcmd-list-numbering"
 
 // CoverGradients are the covers drawn rather than pictured, as
 // "gradient:name" in Document.Cover.
@@ -175,6 +179,7 @@ type Block struct {
 	Language    string          `json:"language,omitempty"`
 	URL         string          `json:"url,omitempty"`
 	Align       string          `json:"align,omitempty"`
+	VAlign      string          `json:"valign,omitempty"`
 	Widths      []float32       `json:"widths,omitempty"`
 	// Color is a callout's color, one of CalloutColors (version 2).
 	Color string `json:"color,omitempty"`
@@ -208,6 +213,8 @@ type Document struct {
 	Goal int `json:"goal,omitempty"`
 	// HeadingNumbering enables generated section numbers in the editor.
 	HeadingNumbering bool `json:"headingNumbering,omitempty"`
+	// ListNumbering enables hierarchical decimal markers for ordered lists.
+	ListNumbering bool `json:"listNumbering,omitempty"`
 	// Frontmatter holds user YAML frontmatter keys preserved across Markdown
 	// round-trips outside ArcMD's own page metadata.
 	Frontmatter string `json:"frontmatter,omitempty"`
@@ -553,6 +560,21 @@ func (d *Document) migrate() error {
 	if d.Version < 13 && hasBlockKind(d.Blocks, "blockquote") {
 		return errors.New("document: structured blockquotes require version 13")
 	}
+	if d.Version < 14 && d.ListNumbering {
+		return errors.New("document: hierarchical list numbering requires version 14")
+	}
+	var v15 func([]*Block) bool
+	v15 = func(blocks []*Block) bool {
+		for _, b := range blocks {
+			if b != nil && (b.VAlign != "" || v15(b.Children)) {
+				return true
+			}
+		}
+		return false
+	}
+	if d.Version < 15 && v15(d.Blocks) {
+		return errors.New("document: cell vertical alignment requires version 15")
+	}
 	d.Version = CurrentVersion
 	return nil
 }
@@ -681,6 +703,7 @@ func (dh *docHasher) docHeader(d *Document) {
 	dh.float64(d.CoverY)
 	dh.uint64(uint64(d.Goal))
 	dh.bool(d.HeadingNumbering)
+	dh.bool(d.ListNumbering)
 	dh.str(d.Frontmatter)
 	dh.str(d.ImportSource)
 	dh.uint64(uint64(len(d.Blocks)))
@@ -721,6 +744,7 @@ func (dh *docHasher) block(b *Block, includeLeafRuns bool, leafOverrides map[str
 	dh.str(b.Language)
 	dh.str(b.URL)
 	dh.str(b.Align)
+	dh.str(b.VAlign)
 	dh.uint64(uint64(len(b.Widths)))
 	for _, w := range b.Widths {
 		dh.float32(w)
@@ -817,7 +841,7 @@ func SameDocument(a, b *Document) bool {
 	}
 	if a.Format != b.Format || a.Version != b.Version || a.Icon != b.Icon ||
 		a.Cover != b.Cover || a.CoverY != b.CoverY || a.Goal != b.Goal ||
-		a.HeadingNumbering != b.HeadingNumbering ||
+		a.HeadingNumbering != b.HeadingNumbering || a.ListNumbering != b.ListNumbering ||
 		a.Frontmatter != b.Frontmatter || a.ImportSource != b.ImportSource ||
 		len(a.Blocks) != len(b.Blocks) {
 		return false
@@ -842,7 +866,7 @@ func SameBlock(a, b *Block) bool {
 		a.ID != b.ID || a.Kind != b.Kind ||
 		a.Level != b.Level || a.Indent != b.Indent || a.Start != b.Start ||
 		a.Checked != b.Checked || a.Language != b.Language ||
-		a.URL != b.URL || a.Align != b.Align ||
+		a.URL != b.URL || a.Align != b.Align || a.VAlign != b.VAlign ||
 		a.Color != b.Color || a.Folded != b.Folded ||
 		a.Background != b.Background || a.ColSpan != b.ColSpan ||
 		a.RowSpan != b.RowSpan || a.Emoji != b.Emoji ||
@@ -922,6 +946,14 @@ func (d *Document) validateWithLeafRuns(leafOverrides map[string][]Run) error {
 		}
 		if b.Align != "" && b.Align != "left" && b.Align != "center" && b.Align != "right" {
 			return errors.New("document: invalid alignment")
+		}
+		if b.VAlign != "" {
+			if b.Kind != "cell" {
+				return errors.New("document: cell vertical alignment outside a cell")
+			}
+			if b.VAlign != "top" && b.VAlign != "middle" && b.VAlign != "bottom" {
+				return errors.New("document: invalid vertical alignment")
+			}
 		}
 		if b.Color != "" && (b.Kind != "callout" || !validCalloutColor(b.Color)) {
 			return errors.New("document: invalid block color")

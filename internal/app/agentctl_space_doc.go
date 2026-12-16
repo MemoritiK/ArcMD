@@ -1565,7 +1565,7 @@ func (a *App) ctlDocOrganize(raw []byte) (any, error) {
 		if to != rel {
 			a.moved(sp, rel, to)
 			if vault.IsDocument(rel) {
-				a.relink(vault.Title(rel), vault.Title(to), sources)
+				a.relinkDoc(sp, rel, to, sources)
 			}
 		} else {
 			a.reopenResidentPDFs(sp, rel)
@@ -1827,7 +1827,8 @@ func (a *App) safeTrashInSpace(sp *space.Space, rel string) (map[string]any, err
 		return nil, kErr
 	}
 	a.releasePDFHandles(sp, rel)
-	if err := a.trashDocOrItem(sp, rel, full); err != nil {
+	itemTrashPath, assetsTrashPath, err := a.trashDocOrItemResult(sp, rel, full)
+	if err != nil {
 		a.reopenResidentPDFs(sp, rel)
 		if backedUp {
 			_ = a.bin.Forget(kept)
@@ -1837,6 +1838,7 @@ func (a *App) safeTrashInSpace(sp *space.Space, rel string) (map[string]any, err
 		}
 		return nil, err
 	}
+	a.recordOSTrashPaths(&kept, backedUp, itemTrashPath, assetsTrashPath)
 	if a.dbPeek.open && ((a.dbPeek.doc != nil && a.dbPeek.doc.space == sp && within(a.dbPeek.doc.rel, rel)) ||
 		(a.dbPeek.dbDoc != nil && a.dbPeek.dbDoc.space == sp && (within(a.dbPeek.dbDoc.rel, rel) || within(a.dbPeek.recordID, rel)))) {
 		a.closeRecordPeek()

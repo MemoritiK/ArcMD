@@ -665,7 +665,7 @@ func (e *Editor) exportVectorMarker(
 			vp.FillRect(px(r.x-19.75), py(cy-2.5), 5*sx, 5*sy, 0, col)
 		}
 	case "numbered":
-		label := listNumber(max(1, r.number), r.leaf.Block.Indent) + "."
+		label := e.numberedMarkerLabel(r)
 		span := ui.Span{Text: label, Style: mygostyle.Of(mygostyle.FontSize(16), mygostyle.FontFeatures("tnum"))}
 		w, _ := textlayout.ShapeRichText([]ui.Span{span}, mygostyle.FontSize(16), 0).Size()
 		vp.DrawText(label, px(r.x-6-w), py(cy+5.5), float64(w)*sx, 16*sy, pdf.TextStyle{Family: pdf.FontSans}, col)
@@ -1165,7 +1165,7 @@ func (e *Editor) exportVectorRowText(
 
 		// Pass 2: styled text runs, emoji sprites, underlines, strikethroughs.
 		for _, sg := range segs {
-			style := pdfTextStyleFor(font, sg.span)
+			style := e.pdfTextStyleFor(font, sg.span)
 			sz := mygostyle.Resolve(sg.span.Style).FontSize()
 			if sz <= 0 {
 				sz = font.Size
@@ -1259,7 +1259,7 @@ func (e *Editor) exportVectorRowText(
 					alt = imageName(obj.image.URL)
 				}
 				if alt != "" {
-					vp.DrawText(alt, px(ox+4), py(oy+oh*0.72), pw(max(1, obj.rect.W-8)), float64(max(10, font.Size*0.78))*sy, pdfTextStyleFor(font, ui.Span{}), pdfRGBA(pg.Caption))
+					vp.DrawText(alt, px(ox+4), py(oy+oh*0.72), pw(max(1, obj.rect.W-8)), float64(max(10, font.Size*0.78))*sy, e.pdfTextStyleFor(font, ui.Span{}), pdfRGBA(pg.Caption))
 				}
 			}
 			continue
@@ -1294,7 +1294,7 @@ func (e *Editor) exportVectorRowText(
 			if !obj.script {
 				ox += 2
 			}
-			vp.DrawText(labelText, px(ox), py(r.y+obj.rect.Y+base), pw(obj.rect.W), float64(font.Size*0.72)*sy, pdfTextStyleFor(font, ui.Span{}), pdfRGBA(col))
+			vp.DrawText(labelText, px(ox), py(r.y+obj.rect.Y+base), pw(obj.rect.W), float64(font.Size*0.72)*sy, e.pdfTextStyleFor(font, ui.Span{}), pdfRGBA(col))
 		}
 	}
 
@@ -1364,6 +1364,20 @@ func pdfTextStyleFor(base textlayout.Font, sp ui.Span) pdf.TextStyle {
 		Bold:   int(mygostyle.Resolve(sp.Style).FontWeight()) >= 600 || base.Weight >= 600,
 		Italic: mygostyle.Resolve(sp.Style).Italic() || base.Italic,
 	}
+}
+
+func (e *Editor) pdfTextStyleFor(base textlayout.Font, sp ui.Span) pdf.TextStyle {
+	st := pdfTextStyleFor(base, sp)
+	family := base.Family
+	if custom := mygostyle.Resolve(sp.Style).Font(); custom != "" {
+		family = custom
+	}
+	if e.pdfCodeFont && family == e.codeFamily() {
+		st.Family = pdf.FontCode
+	} else if e.pdfBodyFont && family == bodyFamily(e.fontFamily) {
+		st.Family = pdf.FontBody
+	}
+	return st
 }
 
 func subtractRanges(a, b int, holes [][2]int) [][2]int {

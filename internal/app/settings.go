@@ -111,7 +111,7 @@ func (a *App) settingsView() {
 	}
 	t := c.Theme()
 
-	w, h := c.Size().Get().Width, c.Size().Get().Height
+	w, h := c.Size().Peek().Width, c.Size().Peek().Height
 	modalW := min(float32(800), max(float32(540), w-36))
 	modalH := min(float32(588), max(float32(400), h-40))
 	narrow := modalW < 640
@@ -236,7 +236,7 @@ func (a *App) settingsView() {
 						sheetBg = pal.aboutPaperBg
 					}
 					ui.Box().Key("settings-inset").Style(style.Grow(1), style.MinWidth(0), style.Padding(8, 8, 8, 0)).Children(func() {
-						ui.Themed(contentTheme).Key("settings-canvas").Style(style.Width(style.Fill), style.Height(style.Fill), style.Radius(12), style.Background(sheetBg), style.BorderWidth(1), style.BorderColor(pal.sheetBorder), style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: pal.sheetShadow}), style.Overflow(style.Clip)).Children(func() {
+						ui.Themed(func() *ui.Theme { a.watchModel(); return a.withUIFont(contentTheme, "") }).Key("settings-canvas").Style(style.Width(style.Fill), style.Height(style.Fill), style.Radius(12), style.Background(sheetBg), style.BorderWidth(1), style.BorderColor(pal.sheetBorder), style.Shadow(style.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: pal.sheetShadow}), style.Overflow(style.Clip)).Children(func() {
 							padH := float32(28)
 							if narrow {
 								padH = 18
@@ -762,6 +762,8 @@ func (a *App) settingsGeneral(pal settingsLook) {
 	settingsDivider(pal)
 	settingsToggleRow(pal, "copy-plain-text", i18n.T("默认复制去除 Markdown 格式"), i18n.T("常规复制到其他应用时去除列表符号、标题与样式标记；在 ArcMD 内粘贴仍保留格式。"), &a.prefs.CopyPlainText, a.savePrefs)
 	settingsDivider(pal)
+	settingsToggleRow(pal, "decode-pasted-urls", i18n.T("粘贴时解码链接文字"), i18n.T("粘贴单个网址时显示可读的中文等字符，保留原始链接地址。"), &a.prefs.DecodePastedURLs, a.savePrefs)
+	settingsDivider(pal)
 	codeWrap := !a.prefs.CodeNoWrap
 	settingsToggleRow(pal, "code-wrap", i18n.T("代码块自动换行"), i18n.T("关闭后长代码行横向滚动，也可在单个代码块右上角单独切换。"), &codeWrap, func() {
 		a.prefs.CodeNoWrap = !codeWrap
@@ -982,6 +984,8 @@ func (a *App) settingsAppearance(pal settingsLook) {
 			ui.Text(i18n.T("留一点空白")).Style(style.Font(family), style.FontSize(size*1.25), style.FontWeight(style.Weight(samplePage.HeadingFontWeight())), style.TextColor(sampleHeading))
 			ui.Text(i18n.T("写作可以很简单。打开一页，记下此刻的想法，让文字慢慢成为自己的形状。Quiet words, written slowly.")).
 				Style(style.Font(family), style.FontSize(size), style.LineHeight(line), style.TextColor(sampleTheme.Text))
+			ui.Text(`const idea = "写下你的想法";`).Style(style.Font(a.prefs.CodeFamily()), style.FontSize(12.5), style.TextColor(sampleTheme.Text),
+				style.Padding(7, 9), style.Radius(6), style.Background(samplePage.CodeFill), style.SingleLine(true)).Label(i18n.T("代码字体预览"))
 		})
 	})
 
@@ -1071,7 +1075,13 @@ func (a *App) settingsAppearance(pal settingsLook) {
 			})
 		})
 	}
-	choice("font", i18n.T("正文字体"), prefs.Fonts, []string{i18n.T("系统"), i18n.T("衬线"), i18n.T("楷体"), i18n.T("等宽")}, &a.prefs.Font, nil)
+	a.settingsFontPicker(pal, fontSlotUI)
+	settingsDivider(pal)
+	a.settingsFontPicker(pal, fontSlotBody)
+	settingsDivider(pal)
+	a.settingsFontPicker(pal, fontSlotCode)
+	settingsDivider(pal)
+	a.settingsImportedFonts(pal)
 	settingsDivider(pal)
 	choice("page", i18n.T("页面宽度"), prefs.Pages, []string{i18n.T("窄"), i18n.T("标准"), i18n.T("宽"), i18n.T("全宽")}, &a.prefs.Page, a.setPageWidth)
 	settingsDivider(pal)
@@ -1159,6 +1169,7 @@ func (a *App) settingsAppearance(pal settingsLook) {
 	ui.Row().Style(style.Padding(14, 0, 2, 0), style.Align(style.Center)).Children(func() {
 		settingsBtn(pal, "appearance-reset", i18n.T("恢复默认外观"), sbtnSecondary, false).OnClick(func() {
 			a.prefs.FontSize, a.prefs.LineHeight, a.prefs.Font, a.prefs.Page, a.prefs.SidebarDensity, a.prefs.PaperPreset = 0, 0, "", "", "", ""
+			a.prefs.UIFontFamily, a.prefs.FontFamily, a.prefs.CodeFontFamily = "", "", ""
 			a.prefs.AssistantFontSize = 0
 			a.prefs.PreferPresetPaper = a.hasCustomPaper()
 			a.prefs.OutlineDensity, a.prefs.OutlinePosition, a.prefs.OutlineWidth = "", "", 0

@@ -1254,13 +1254,13 @@ func (e *Editor) blockMenu(surface ui.Element) {
 							case "listnum":
 								_, curNum, prevNum, adjacent := e.listNumInfo(id)
 								if prevNum > 0 && (!adjacent || b.Start > 0) {
-									hint := listNumber(prevNum+1, b.Indent) + "."
+									hint := e.numberedMarkerWithOrdinal(b.ID, b.Indent, prevNum+1)
 									e.glassMenuRow("ln-side-continue", iconOrdered, mygostyle.Color{}, i18n.T("继续之前的编号"), hint, glassRowOpts{}, pal).OnClick(func() {
 										act(func() { e.Engine.ContinueListNumbering(id) })()
 									})
 								}
 								if curNum > 1 {
-									hint := listNumber(1, b.Indent) + "."
+									hint := e.numberedMarkerWithOrdinal(b.ID, b.Indent, 1)
 									e.glassMenuRow("ln-side-restart", iconSquarePlus, mygostyle.Color{}, i18n.T("开始新列表"), hint, glassRowOpts{}, pal).OnClick(func() {
 										act(func() { e.Engine.SetListStart(id, 1) })()
 									})
@@ -1341,7 +1341,7 @@ func (e *Editor) selectionBar(surface ui.Element) {
 	}
 	last, _, _ := e.BoundsForRange(ui.TextInputRange{Start: sel.End, End: sel.End})
 	bounds := surface.Bounds()
-	width, height := float32(422), float32(42)
+	width, height := float32(454), float32(42)
 	if !canFormat {
 		width = 40
 	} else {
@@ -1442,6 +1442,19 @@ func (e *Editor) selectionBar(surface ui.Element) {
 						e.Focus()
 					})
 				}
+				if leaf.Block.Kind == "cell" {
+					if table, row, col, ok := e.Engine.CellAt(leaf.Block.ID); ok {
+						m.Separator()
+						cr := document.CellRange{Row0: row, Col0: col, Row1: row, Col1: col}
+						for _, va := range []struct{ name, value string }{{i18n.T("顶部对齐"), ""}, {i18n.T("垂直居中"), "middle"}, {i18n.T("底部对齐"), "bottom"}} {
+							GlassChoiceItem(m, va.name, normCellVAlign(leaf.Block.VAlign) == va.value).OnClick(func() {
+								e.Engine.SetCellVAlign(table.ID, cr, va.value)
+								e.sync()
+								e.Focus()
+							})
+						}
+					}
+				}
 			})
 			sep()
 			mark := func(key string, icon *ui.SVG, tip, marker string, on bool) {
@@ -1458,6 +1471,12 @@ func (e *Editor) selectionBar(surface ui.Element) {
 				e.EditLink()
 			})
 			mark("float:`", iconCode, i18n.T("行内代码 (⌘E)\nMarkdown：`代码`"), "`", style.Code)
+			hlTip := i18n.T("高亮")
+			if combo := e.binding("highlight"); combo.Valid() {
+				hlTip = fmt.Sprintf("%s (%s)", hlTip, combo.Label())
+			}
+			hlTip += "\n" + i18n.T("Markdown：==文本==")
+			mark("float:==", iconHighlighter, hlTip, "==", style.Highlight != "")
 			sep()
 			e.annotateSplit()
 			clearTip := i18n.T("清除样式")

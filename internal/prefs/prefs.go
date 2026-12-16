@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/Ciao1019/ArcMD/internal/fsutil"
 )
@@ -93,7 +94,8 @@ type Prefs struct {
 	// CopyPlainText strips Markdown formatting and omits external HTML/Markdown
 	// pasteboard formats on standard copy while keeping ArcMD's internal
 	// fragment format for in-app rich paste.
-	CopyPlainText bool `json:"copyPlainText,omitempty"`
+	CopyPlainText    bool `json:"copyPlainText,omitempty"`
+	DecodePastedURLs bool `json:"decodePastedURLs,omitempty"`
 	// CodeNoWrap disables soft wrapping in code blocks by default so long
 	// lines scroll horizontally instead.
 	CodeNoWrap bool `json:"codeNoWrap,omitempty"`
@@ -109,7 +111,14 @@ type Prefs struct {
 	// Language is the interface's language, "zh-Hans", "zh-Hant" or "en"; "" follows
 	// the system.
 	Language string `json:"language,omitempty"`
-	// Font is the body text's typeface, one of Fonts ("" the system's);
+	// Font is the legacy body typeface preset. FontFamily overrides it with
+	// an installed or imported family. CodeFontFamily is shared by Markdown
+	// source and code, with monospace as its default. UIFontFamily sets the
+	// application chrome and controls without affecting document prose.
+	UIFontFamily   string `json:"uiFontFamily,omitempty"`
+	FontFamily     string `json:"fontFamily,omitempty"`
+	CodeFontFamily string `json:"codeFontFamily,omitempty"`
+	// Font is one of Fonts ("" the system's);
 	// Page the text column's width, one of Pages ("" the standard 820);
 	// SidebarDensity the sidebar file tree row density, one of SidebarDensities
 	// ("" the standard 32 DIP row height).
@@ -123,6 +132,9 @@ type Prefs struct {
 	AssistantWidth  float32 `json:"assistantWidth,omitempty"`
 	// SidebarWidth is the docked file sidebar's width. 0 keeps the default 230.
 	SidebarWidth float32 `json:"sidebarWidth,omitempty"`
+	// SidebarClosed folds the file sidebar away across launches; false keeps
+	// the sidebar open by default.
+	SidebarClosed bool `json:"sidebarClosed,omitempty"`
 	// NoSidebarAutoPeek disables the floating sidebar peek when hovering the
 	// window's left edge while the sidebar is folded; the sidebar then opens
 	// only when explicitly toggled.
@@ -146,6 +158,7 @@ type Prefs struct {
 	Minimap            bool `json:"minimap,omitempty"`
 	MindMapBothSides   bool `json:"mindMapBothSides,omitempty"`
 	MindMapOpen        bool `json:"mindMapOpen,omitempty"`
+	SourceSplit        bool `json:"sourceSplit,omitempty"`
 	SourceSplitSwapped bool `json:"sourceSplitSwapped,omitempty"`
 	// Keys rebind commands, by their IDs, to shortcuts written as
 	// "Cmd+Shift+K"; a command left out keeps its default.
@@ -403,7 +416,7 @@ var ValidToolbarItems = []string{
 	"table", "code-block", "link", "image", "math", "inline-math",
 	"callout", "task", "bullet", "numbered", "quote", "toggle",
 	"rule", "columns", "mermaid", "whiteboard", "bold", "italic",
-	"underline", "strike", "inline-code", "annotate", "source", ToolbarSeparator,
+	"underline", "strike", "highlight", "inline-code", "annotate", "source", ToolbarSeparator,
 }
 
 var validToolbarItemSet = func() map[string]struct{} {
@@ -428,8 +441,52 @@ var fontFamilies = map[string]string{
 	"mono":  "monospace",
 }
 
+// UIFamily is the family list the application's chrome and controls are set in,
+// "" for the system's default UI font.
+func (p *Prefs) UIFamily() string {
+	if p.UIFontFamily != "" {
+		return FontFamilyList(p.UIFontFamily, "system-ui")
+	}
+	return ""
+}
+
 // BodyFamily is the family list body text is set in, "" for the system's.
-func (p *Prefs) BodyFamily() string { return fontFamilies[p.Font] }
+func (p *Prefs) BodyFamily() string {
+	if p.FontFamily != "" {
+		return FontFamilyList(p.FontFamily, "system-ui")
+	}
+	return fontFamilies[p.Font]
+}
+
+func (p *Prefs) CodeFamily() string {
+	if p.CodeFontFamily != "" {
+		return FontFamilyList(p.CodeFontFamily, "monospace")
+	}
+	return "monospace"
+}
+
+// FontFamilyList quotes a single family and preserves the system's fallback
+// for scripts the selected font does not cover.
+func FontFamilyList(family, fallback string) string {
+	family = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, family)
+	family = strings.TrimSpace(family)
+	if family == "" {
+		return fallback
+	}
+	return `"` + strings.ReplaceAll(strings.ReplaceAll(family, `\`, `\\`), `"`, `\"`) + `", ` + fallback
+}
+
+func cleanFontFamily(name string) string {
+	if len(name) > 512 || strings.ContainsFunc(name, unicode.IsControl) {
+		return ""
+	}
+	return strings.TrimSpace(name)
+}
 
 // Column is the width of the text column: 680 narrow, 1040 wide, 0 for
 // the standard 820 (FullWidth takes precedence when Page is "full").
@@ -561,6 +618,9 @@ func (p *Prefs) normalize() {
 	if _, ok := fontFamilies[p.Font]; !ok {
 		p.Font = ""
 	}
+	p.UIFontFamily = cleanFontFamily(p.UIFontFamily)
+	p.FontFamily = cleanFontFamily(p.FontFamily)
+	p.CodeFontFamily = cleanFontFamily(p.CodeFontFamily)
 	if p.Page != "narrow" && p.Page != "wide" && p.Page != "full" {
 		p.Page = ""
 	}

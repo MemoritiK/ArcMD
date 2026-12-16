@@ -47,7 +47,7 @@ import (
 )
 
 // Version is ArcMD's version, which plugins' engines are checked against.
-const Version = "0.9.0"
+const Version = "0.9.3"
 
 // Config says where ArcMD keeps its files.
 type Config struct {
@@ -372,6 +372,10 @@ type App struct {
 	// trashFile, when set, moves a file to the trash in place of the
 	// system: tests answer it.
 	trashFile func(path string) error
+	// trashFileResult, when set, moves a file to the trash and reports where
+	// it landed inside the trash directory; tests use it to verify OS trash
+	// cleanup on restore.
+	trashFileResult func(path string) (string, error)
 	// updates are the software updates (update.go).
 	updates updateState
 	// tour introduces the sidebar on the first run (tour.go).
@@ -388,12 +392,14 @@ type App struct {
 	sidebarRefocusClick  bool
 	sidebarClickFocusEl  ui.Element
 	sidebarRevision      uint64
+	treeEpoch            uint64
 	optionsRevision      uint64
 	pageTreesGen         uint64
 	favDragging          bool
 	pointer              *ui.Signal[windowPointer]
 	nextMaintenance      time.Time
 	cancelMaintenance    func()
+	heapTrim             heapTrim
 	shortcutRevision     *ui.Signal[uint64]
 	keysCacheGen         uint64
 	keysCachePrefs       *prefs.Prefs
@@ -434,15 +440,33 @@ type App struct {
 	controlExec        func(func() (any, error)) (any, error)
 	readingPos         map[place]readingPosition
 	readingPosDirty    bool
+	fonts              fontState
 	pet                beaverPet
 }
 
 // trashItem moves the file or folder at p to the system's trash.
 func (a *App) trashItem(p string) error {
-	if a.trashFile != nil {
-		return a.trashFile(p)
+	_, err := a.trashItemResult(p)
+	return err
+}
+
+// trashItemResult moves the file or folder at p to the system's trash and
+// returns the path where it landed inside the trash directory, when known.
+func (a *App) trashItemResult(p string) (string, error) {
+	if a.trashFileResult != nil {
+		return a.trashFileResult(p)
 	}
-	return mygo.Shell.TrashItem(p)
+	if a.trashFile != nil {
+		return "", a.trashFile(p)
+	}
+	if handled, err := trashIsolatedHome(p); handled {
+		return "", err
+	}
+	trashPath, err := mygo.Shell.TrashItemResult(p)
+	if errors.Is(err, errors.ErrUnsupported) {
+		return "", mygo.Shell.TrashItem(p)
+	}
+	return trashPath, err
 }
 
 // New loads ArcMD's state, making the first space and its welcome
@@ -467,12 +491,14 @@ func New(cfg Config) (*App, error) {
 		a.prefs, a.prefsBroken = &prefs.Prefs{Version: prefs.CurrentVersion}, true
 		a.notify("读取偏好设置失败，本次使用默认设置且不会覆盖原文件。%v", err)
 	}
+	a.sidebarHidden = a.prefs.SidebarClosed
 	a.systemLanguage = "zh-Hans"
 	if cfg.Phone {
 		a.systemLanguages = mygo.App.PreferredLanguages()
 		a.systemLanguage = i18n.Pick(a.systemLanguages)
 	}
 	a.applyLanguage()
+	a.loadImportedFonts()
 	st, err := a.store.Load()
 	if err != nil {
 		return nil, err
@@ -1101,6 +1127,7 @@ func (a *App) retireClosedDocuments(candidates ...*document) {
 		if d != nil && !resident[d] {
 			a.destroyHTMLWebViewsForDoc(d)
 			d.close()
+			a.scheduleHeapTrim()
 		}
 	}
 	if len(a.imgResolved) > 0 {
@@ -1233,6 +1260,7 @@ func (a *App) session(id string) *spaceSession {
 // refreshTree reads the active space's folder again.
 func (a *App) refreshTree() {
 	defer a.sidebarChanged()
+	a.treeEpoch++
 	a.treeFor = ""
 	a.imgRefGen++
 	clear(a.imgRefCache)
@@ -1786,7 +1814,7 @@ func (a *App) followTitle() {
 		if to != from {
 			a.movedKeepingTree(sp, from, to, !untitled)
 			if !untitled {
-				a.relink(name, vault.Title(to), sources)
+				a.relinkDoc(sp, from, to, sources)
 			}
 		}
 		if d.source {
@@ -1926,7 +1954,7 @@ func (a *App) finishRename(openDuplicated bool) {
 	if to != rel {
 		a.moved(sp, rel, to)
 		if vault.IsDocument(rel) {
-			a.relink(vault.Title(rel), vault.Title(to), sources)
+			a.relinkDoc(sp, rel, to, sources)
 		}
 	} else {
 		a.reopenResidentPDFs(sp, rel)
@@ -1979,6 +2007,9 @@ func (a *App) moved(sp *space.Space, from, to string) {
 // which already rewrote note section references for the move.
 func (a *App) movedAfterRelocate(sp *space.Space, from, to string) {
 	a.movedImpl(sp, from, to, true, false)
+	if to != from && vault.IsDocument(from) {
+		a.relinkDoc(sp, from, to, nil)
+	}
 }
 
 // movedKeepingTree is moved for a title-following rename: the sidebar node
@@ -2289,7 +2320,8 @@ func (a *App) trash(rel string) {
 		return
 	}
 	a.releasePDFHandles(sp, rel)
-	if err := a.trashDocOrItem(sp, rel, p); err != nil {
+	itemTrashPath, assetsTrashPath, err := a.trashDocOrItemResult(sp, rel, p)
+	if err != nil {
 		a.reopenResidentPDFs(sp, rel)
 		if ok {
 			a.bin.Forget(kept)
@@ -2300,6 +2332,7 @@ func (a *App) trash(rel string) {
 		a.notify("将 %s 移到废纸篓失败。%v", path.Base(rel), err)
 		return
 	}
+	a.recordOSTrashPaths(&kept, ok, itemTrashPath, assetsTrashPath)
 	a.forgetRemovedFile(sp, rel)
 	a.invalidateConflictsCache()
 	a.saveState()

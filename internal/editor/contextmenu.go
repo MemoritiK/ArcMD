@@ -254,7 +254,7 @@ func StyleGlassMenuPanel(panel ui.Element, t *ui.Theme, pg Page, drawExtra ...fu
 // across DynamicOn rebuilds (where MyGo removes the transient scaffolding group
 // after build, dropping layer.from's theme lookup).
 func themedOverlay(fn func()) {
-	t := ui.Current().Theme()
+	t := ui.Untrack(func() *ui.Theme { return ui.Current().Theme() })
 	ui.Overlay(func() {
 		ui.Themed(t).Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Transparent)).PassThrough(true).Children(fn)
 	})
@@ -265,7 +265,7 @@ func themedOverlay(fn func()) {
 // editor's context menus.
 func (e *Editor) glassPopover(el ui.Element, drawExtra ...func(*ui.Painter, ui.Rect)) (ui.Element, glassMenuPalette) {
 	c := ui.Current()
-	pal := glassMenuColors(c.Theme(), e.page)
+	pal := glassMenuColors(ui.Untrack(func() *ui.Theme { return c.Theme() }), e.page)
 	return styleGlassSurface(el, pal, drawExtra...).Style(s.Overflow(s.Clip)).KeepFocus(), pal
 }
 
@@ -945,7 +945,7 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 						btn = m.Item()
 					}
 					mainPill.Bind(btn, pal.highlight, contextRowRadius)
-					btn.Style(s.Width(30), s.Height(28)).Style(s.Radius(contextRowRadius)).Style(s.Align(s.Center), s.Justify(s.Center)).
+					btn.Style(s.Width(27), s.Height(28)).Style(s.Radius(contextRowRadius)).Style(s.Align(s.Center), s.Justify(s.Center)).
 						Label(label).Tooltip(tip).Style(s.Cursor(s.CursorPointer))
 					icColor := pal.icon
 					if active {
@@ -977,6 +977,10 @@ func (e *Editor) bodyContextMenu(surface ui.Element, o Options, read func() stri
 				})
 				quickBtn("code", i18n.T("行内代码"), formatTip(i18n.T("行内代码"), "code"), iconCode, style.Code, true, func() {
 					e.Wrap("`")
+					e.Focus()
+				})
+				quickBtn("highlight", i18n.T("高亮"), formatTip(i18n.T("高亮"), "highlight"), iconHighlighter, style.Highlight != "", true, func() {
+					e.Wrap("==")
 					e.Focus()
 				})
 				quickBtn("link", i18n.T("添加链接"), i18n.T("添加链接"), iconLink, style.Link != "", true, func() {

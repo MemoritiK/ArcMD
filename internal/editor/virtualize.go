@@ -131,6 +131,9 @@ func tableStamp(b *document.Block) runsStamp {
 		for _, cell := range tr.Children {
 			st := makeRunsStamp(cell.Runs)
 			lo = fnvMixUint64(lo, st.lo^uint64(cell.ColSpan)<<16^uint64(cell.RowSpan))
+			if cell.VAlign != "" {
+				lo = fnvMixUint64(lo, uint64(cell.VAlign[0])<<24)
+			}
 			hi = fnvMixUint64(hi, st.hi)
 		}
 	}
@@ -241,7 +244,7 @@ func (e *Editor) cachedTableNaturalWidths(b *document.Block, padX float32) cache
 	nrows := len(b.Children)
 	nonEmpty := false
 
-	measureCell := func(cell *document.Block) (cellNat, cellMath float32) {
+	measureCell := func(cell *document.Block, isHeader bool) (cellNat, cellMath float32) {
 		txt := cell.Text()
 		if txt == "" {
 			return baseEmpty, 0
@@ -287,8 +290,15 @@ func (e *Editor) cachedTableNaturalWidths(b *document.Block, padX float32) cache
 			// Cap pure prose so a long sentence wraps instead of starving neighbor
 			// columns, while never capping inline formulas below their natural width.
 			proseW := lineW - lineMathW
+			if isHeader {
+				// Table headers render at semibold weight, which advances wider than regular prose.
+				proseW *= 1.06
+			}
 			cappedLineW := lineMathW + min(proseW, 380)
 			extraPad := float32(8)
+			if isHeader {
+				extraPad = 14
+			}
 			if lineMathW > 0 {
 				extraPad = 20
 			}
@@ -307,15 +317,15 @@ func (e *Editor) cachedTableNaturalWidths(b *document.Block, padX float32) cache
 	}
 	var spans []spanCell
 	for ri, tr := range b.Children {
+		isHeader := ri == 0
 		for ci, cell := range tr.Children {
 			if covered[cell] {
 				continue
 			}
 			spanCols, _ := document.Span(cell)
 			spanCols = min(spanCols, cols-ci)
-			_ = ri
 			_ = nrows
-			cNat, cMath := measureCell(cell)
+			cNat, cMath := measureCell(cell, isHeader)
 			if spanCols <= 1 {
 				nat[ci] = max(nat[ci], cNat)
 				mathNeed[ci] = max(mathNeed[ci], cMath)
@@ -369,8 +379,10 @@ func estimateSegmentAdvance(s string, fontSize float32) float32 {
 			w += fontSize * 2.0
 		case r >= 0x1100:
 			w += fontSize * 1.02
+		case r > 0x7f:
+			w += fontSize * 0.72
 		default:
-			w += fontSize * 0.56
+			w += fontSize * 0.58
 		}
 	}
 	return w
@@ -438,8 +450,8 @@ func distributeTableWidths(cw cachedTableWidths, w float32) []float32 {
 }
 
 // tableSpan gives a top-level table wider horizontal room on wide pages when
-// its columns or formulas naturally exceed the standard prose column, while
-// keeping margins for its left block handle and right bookmark mark.
+// many columns or inline formulas naturally exceed the standard prose column,
+// while keeping margins for its left block handle and right bookmark mark.
 func (e *Editor) tableSpan(b *document.Block, pageW, bodyW float32) (x, w float32) {
 	if b == nil || b.Kind != "table" || b.Indent > 0 || e.printing || e.mapTablePreview || len(b.Children) == 0 || len(b.Children[0].Children) == 0 {
 		return e.padding, bodyW
@@ -463,11 +475,23 @@ func (e *Editor) tableSpan(b *document.Block, pageW, bodyW float32) (x, w float3
 			}
 		}
 	} else if !cw.allEmpty {
-		sumNat := float32(0)
-		for _, v := range cw.nat {
-			sumNat += v
+		baseMin := min(float32(52), bodyW/float32(cw.cols))
+		sumNat, sumMathMin := float32(0), float32(0)
+		hasMath := false
+		for i := range cw.cols {
+			sumNat += cw.nat[i]
+			if cw.mathNeed[i] > 0 {
+				hasMath = true
+			}
+			sumMathMin += max(baseMin, cw.mathNeed[i])
 		}
-		wantW = max(wantW, sumNat)
+		// Keep ordinary 1-4 column prose tables aligned to bodyW; only expand
+		// past the prose column for 5+ column tables or unbreakable wide math.
+		if cw.cols >= 5 {
+			wantW = max(wantW, sumNat)
+		} else if hasMath && sumMathMin > bodyW {
+			wantW = max(wantW, sumMathMin)
+		}
 	}
 	tw := min(availW, wantW)
 	if tw <= bodyW+0.5 {
@@ -624,7 +648,18 @@ func (e *Editor) layoutTable(b *document.Block, x, y, w float32, canDefer bool, 
 	for _, sp := range spots {
 		rect := ui.Rect{X: colEdges[sp.c], Y: rowEdges[sp.r], W: colEdges[sp.c+sp.cols] - colEdges[sp.c], H: rowEdges[sp.r+sp.rows] - rowEdges[sp.r]}
 		r := &e.rows[sp.index]
-		r.y += rect.Y + padY
+		contentH := max(0, sp.h-extra)
+		availH := rect.H - 2*padY
+		dy := padY
+		if availH > contentH {
+			switch sp.cell.VAlign {
+			case "middle":
+				dy = padY + (availH-contentH)*0.5
+			case "bottom":
+				dy = rect.H - padY - contentH
+			}
+		}
+		r.y += rect.Y + dy
 		r.rect = rect
 		cells = append(cells, decoration{kind: "cell", rect: rect, header: sp.r == 0, right: sp.c+sp.cols < cols, below: sp.r+sp.rows < nrows, tone: sp.cell.Background, id: sp.cell.ID, ownerID: b.ID, rowIdx: sp.r, colIdx: sp.c, rowSpan: sp.rows, colSpan: sp.cols})
 	}
@@ -688,7 +723,7 @@ func (e *Editor) blockMetrics(b *document.Block, w float32, header bool) blockMe
 			}
 		}
 	case "code", "raw", "math":
-		m.font.Family, m.font.Size, m.font.LineHeight = "monospace", 14*z, 22.0/14
+		m.font.Family, m.font.Size, m.font.LineHeight = e.codeFamily(), 14*z, 22.0/14
 		m.gap = 8 * z
 		m.left, m.right, m.top, m.bottom = 20*z, 20*z, 16*z, 16*z+m.gap
 		if b.Kind == "code" {
@@ -712,6 +747,12 @@ func (e *Editor) blockMetrics(b *document.Block, w float32, header bool) blockMe
 	case "bullet", "numbered", "task":
 		m.left = (24 + float32(b.Indent)*24) * z
 		m.bottom = 8 * z
+		if number, ok := e.layoutInputs.listNumbers[b.ID]; ok {
+			// Deep lists need room for a marker wider than the usual gutter;
+			// keep single-digit top-level markers ("1."-"9.") aligned to 24*z.
+			extra := max(0, float32(len(number.label(number.ordinal)))*8+6-24) * z
+			m.left += min(extra, max(0, w-m.left-24*z))
+		}
 	case "toggle":
 		m.left = (20 + float32(b.Indent)*20) * z
 	}
@@ -827,7 +868,7 @@ func (e *Editor) blockSpans(b *document.Block, font textlayout.Font, header bool
 			attrs = append(attrs, mygostyle.FontWeight(mygostyle.Weight(weight)), mygostyle.TextColor(pg.InlineText))
 		}
 		if style.Code {
-			attrs = append(attrs, mygostyle.Font("monospace"), mygostyle.FontSize(font.Size*.875), mygostyle.Background(pg.InlineFill), mygostyle.Radius(4), mygostyle.TextColor(pg.InlineText))
+			attrs = append(attrs, mygostyle.Font(e.codeFamily()), mygostyle.FontSize(font.Size*.875), mygostyle.Background(pg.InlineFill), mygostyle.Radius(4), mygostyle.TextColor(pg.InlineText))
 		}
 		if style.Link != "" {
 			attrs = append(attrs, mygostyle.TextColor(theme.Accent), mygostyle.Underline(style.Underline), mygostyle.DecorationColor(theme.Accent.Alpha(.35)))
@@ -952,14 +993,14 @@ func (e *Editor) estimateBlockHeight(b *document.Block, font textlayout.Font, sh
 	avail := shapeWidth
 	if noWrap {
 		avail = -shapeWidth
-	} else if font.Family != "monospace" {
+	} else if font.Family != e.codeFamily() {
 		// Word-boundary wrapping breaks slightly earlier than glyph sums.
 		avail *= 0.94
 	}
 	avail = max(16, avail)
 	lines := 1
 	curW := float32(0)
-	baseMono := font.Family == "monospace"
+	baseMono := font.Family == e.codeFamily()
 	for i := range b.Runs {
 		run := &b.Runs[i]
 		if run.IsImage() {

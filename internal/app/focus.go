@@ -45,6 +45,16 @@ func (a *App) folded() bool {
 	return a.sidebarHidden || a.narrow && !a.narrowShown
 }
 
+// setSidebarHidden updates whether the sidebar is folded by user preference
+// and persists the change to prefs.json.
+func (a *App) setSidebarHidden(hidden bool) {
+	a.sidebarHidden = hidden
+	if a.prefs != nil && a.prefs.SidebarClosed != hidden {
+		a.prefs.SidebarClosed = hidden
+		a.savePrefs()
+	}
+}
+
 func (a *App) toggleSidebar() {
 	defer a.modelChanged()
 	a.finishSpaceEdit()
@@ -54,7 +64,7 @@ func (a *App) toggleSidebar() {
 	if a.focus {
 		a.focus = false
 		a.clearLibraryState()
-		a.sidebarHidden = false
+		a.setSidebarHidden(false)
 		if a.narrow {
 			a.narrowShown = true
 		}
@@ -68,7 +78,7 @@ func (a *App) toggleSidebar() {
 		if a.narrow {
 			a.narrowShown = false
 		} else {
-			a.sidebarHidden = true
+			a.setSidebarHidden(true)
 		}
 		if !a.modalBlocksSidebarKeys() {
 			a.focusActiveDocument(false)
@@ -77,12 +87,13 @@ func (a *App) toggleSidebar() {
 	}
 	if a.narrow {
 		if a.folded() {
-			a.sidebarHidden, a.narrowShown = false, true
+			a.setSidebarHidden(false)
+			a.narrowShown = true
 		} else {
 			a.narrowShown = false
 		}
 	} else {
-		a.sidebarHidden = !a.sidebarHidden
+		a.setSidebarHidden(!a.sidebarHidden)
 	}
 }
 
@@ -406,7 +417,7 @@ func (a *App) focusView() {
 			ui.DynamicOn(func() documentPresentation { return a.pagePresentation(a.doc) }, func(documentPresentation) {
 				if a.updates.whatsNewOpen {
 
-					w := c.Size().Get().Width
+					w := c.Size().Peek().Width
 					a.whatsNewDocumentView(w - 18)
 					return
 				}
@@ -421,12 +432,12 @@ func (a *App) focusView() {
 				}
 				if a.doc.source {
 
-					w := c.Size().Get().Width
+					w := c.Size().Peek().Width
 					a.sourceView(a.doc, w-18)
 					return
 				}
 
-				w := c.Size().Get().Width
+				w := c.Size().Peek().Width
 				ui.Column().Key("page").Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 					a.documentConflictBars(a.doc)
 					if a.doc.isWhiteboard() {
@@ -572,6 +583,8 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		OnZoom:             func(z float32) { a.setPageZoomFor(d, z) },
 		OnActivity:         a.petOnActivity,
 		FontFamily:         a.prefs.BodyFamily(),
+		CodeFontFamily:     a.prefs.CodeFamily(),
+		FontRevision:       a.fonts.revision,
 		DocTitle:           docTitle,
 		HideFrontmatter:    hasDB,
 		ShowWordBadge:      true,
@@ -580,6 +593,7 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		NoAutoPair:         a.prefs.NoAutoPair,
 		AutoSpace:          a.prefs.AutoSpace,
 		CopyPlainText:      a.prefs.CopyPlainText,
+		DecodePastedURLs:   a.prefs.DecodePastedURLs,
 		CodeNoWrap:         a.prefs.CodeNoWrap,
 		NoCodeAutoFormat:   a.prefs.NoCodeAutoFormat,
 		CodeMaxHeight:      a.prefs.CodeMaxHeight,
