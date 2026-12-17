@@ -47,7 +47,7 @@ import (
 )
 
 // Version is ArcMD's version, which plugins' engines are checked against.
-const Version = "0.9.3"
+const Version = "0.9.4"
 
 // Config says where ArcMD keeps its files.
 type Config struct {
@@ -271,8 +271,9 @@ type App struct {
 	// rests on it (preview.go).
 	preview preview
 	// overview shows every space at once, as Zen's.
-	library   library
-	spaceForm spaceForm
+	library        library
+	spaceForm      spaceForm
+	externalFolder *externalFolderView
 	// settingsOpen shows the settings window on settingsTab.
 	settingsOpen         bool
 	settingsTab          string
@@ -634,15 +635,58 @@ func (a *App) Run() error {
 		return nil
 	}
 	a.styleCfg.portablePath = discoverPortableStylePathFor(a.cfg)
+	wd, _ := os.Getwd()
+	coldLaunch := parseLaunchArgs(os.Args[1:], wd)
 	var pending []string
-	if !mygo.App.IsPackaged() {
-		wd, _ := os.Getwd()
-		pending = documentArguments(os.Args[1:], wd)
+	var suppressBatches []*map[string]int
+	normalizeOpenPath := func(p string) string {
+		if abs, err := filepath.Abs(p); err == nil {
+			p = abs
+		}
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			p = real
+		}
+		p = filepath.Clean(p)
+		if runtime.GOOS == "windows" {
+			p = strings.ToLower(p)
+		}
+		return p
 	}
-	open := func(file string) {
-		if a.openSystemFile(file) {
+	addSuppressedFiles := func(files []string) *map[string]int {
+		batch := make(map[string]int, len(files))
+		for _, f := range files {
+			if f == "" {
+				continue
+			}
+			batch[normalizeOpenPath(f)]++
+		}
+		if len(batch) == 0 {
+			return nil
+		}
+		bp := &batch
+		suppressBatches = append(suppressBatches, bp)
+		return bp
+	}
+	releaseSuppressedBatch := func(target *map[string]int) {
+		for i, b := range suppressBatches {
+			if b == target {
+				suppressBatches = append(suppressBatches[:i], suppressBatches[i+1:]...)
+				return
+			}
+		}
+	}
+	open := func(file string, mode OpenViewMode) {
+		if a.openSystemFileWithMode(file, mode) {
 			a.showMainWindow()
 			_ = mygo.App.AddRecentDocument(file)
+		}
+	}
+	applyLaunch := func(req launchRequest) {
+		if a.applyLaunchRequest(req, func(file string) {
+			a.showMainWindow()
+			_ = mygo.App.AddRecentDocument(file)
+		}) {
+			a.showMainWindow()
 		}
 	}
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
@@ -666,22 +710,46 @@ func (a *App) Run() error {
 		})
 	}
 	mygo.App.OnOpenFile(func(file string) {
+		if len(suppressBatches) > 0 {
+			key := normalizeOpenPath(file)
+			for _, bp := range suppressBatches {
+				b := *bp
+				if n := b[key]; n > 0 {
+					if n == 1 {
+						delete(b, key)
+					} else {
+						b[key] = n - 1
+					}
+					return
+				}
+			}
+		}
 		if a.win == nil {
 			pending = append(pending, file)
 			return
 		}
-		a.win.Update(func() { open(file) })
+		a.win.Update(func() { open(file, OpenModeDefault) })
 	})
 	mygo.App.OnSecondInstance(func(args []string, workingDir string) {
-		if !mygo.App.IsPackaged() {
-			// MyGo forwards os.Args[1:], so the first argument is a file.
-			for _, file := range documentArguments(args, workingDir) {
-				if a.win == nil {
-					pending = append(pending, file)
-				} else {
-					a.win.Update(func() { open(file) })
-				}
+		req := parseLaunchArgs(args, workingDir)
+		if mygo.App.IsPackaged() && len(req.files) > 0 {
+			// MyGo runs deliverArgs(msg.Args, msg.WorkingDir) synchronously
+			// right after OnSecondInstance, which would re-fire OnOpenFile
+			// without our parsed mode. Suppress only those forwarded paths and
+			// drop the batch on the next main-loop turn.
+			if batch := addSuppressedFiles(req.files); batch != nil {
+				mygo.App.WhenReady(func() { releaseSuppressedBatch(batch) })
 			}
+		}
+		if a.win == nil {
+			coldLaunch.files = append(coldLaunch.files, req.files...)
+			if req.mode != OpenModeDefault {
+				coldLaunch.mode, coldLaunch.invalidMode = req.mode, ""
+			} else if req.invalidMode != "" {
+				coldLaunch.invalidMode = req.invalidMode
+			}
+		} else if len(req.files) > 0 || req.mode != OpenModeDefault || req.invalidMode != "" {
+			a.win.Update(func() { applyLaunch(req) })
 		}
 		a.showMainWindow()
 	})
@@ -761,12 +829,26 @@ func (a *App) Run() error {
 				}
 			}
 		})
-		if len(pending) > 0 {
-			files := pending
+		if mygo.App.IsPackaged() && len(coldLaunch.files) > 0 {
+			// MyGo schedules launchArgs() via postMain right after WhenReady;
+			// absorb its OnOpenFile echo for files already opened with coldLaunch.mode.
+			if batch := addSuppressedFiles(coldLaunch.files); batch != nil {
+				mygo.App.WhenReady(func() {
+					mygo.App.WhenReady(func() {
+						releaseSuppressedBatch(batch)
+					})
+				})
+			}
+		}
+		if len(coldLaunch.files) > 0 || coldLaunch.mode != OpenModeDefault || coldLaunch.invalidMode != "" || len(pending) > 0 {
+			req := coldLaunch
+			coldLaunch = launchRequest{}
+			extra := pending
 			pending = nil
 			a.win.Update(func() {
-				for _, file := range files {
-					open(file)
+				applyLaunch(req)
+				for _, file := range extra {
+					open(file, OpenModeDefault)
 				}
 			})
 		}
@@ -1127,6 +1209,9 @@ func (a *App) retireClosedDocuments(candidates ...*document) {
 		if d != nil && !resident[d] {
 			a.destroyHTMLWebViewsForDoc(d)
 			d.close()
+			if d.space != nil && d.space.IsTemporaryExternal(d.rel) && a.residentDocument(d.space.ID, d.rel) == nil {
+				a.dropTemporaryExternal(d.space, d.rel)
+			}
 			a.scheduleHeapTrim()
 		}
 	}
@@ -2021,6 +2106,7 @@ func (a *App) movedKeepingTree(sp *space.Space, from, to string, relinkSections 
 func (a *App) movedImpl(sp *space.Space, from, to string, refreshTree, relinkSections bool) {
 	if sp.IsExternal() && from != to {
 		delete(sp.ExternalFiles, from)
+		delete(sp.TemporaryExternal, from)
 	}
 	_ = history.Move(a.historyRoot(sp), from, to)
 	if !sp.IsExternal() {
@@ -2245,6 +2331,7 @@ func (a *App) toggleFavorite(sp *space.Space, rel string) {
 	if sp != nil {
 		a.state.ToggleFavorite(sp.ID, rel)
 		if a.state.IsFavorite(sp.ID, rel) {
+			sp.PromoteExternal(rel)
 			sp.Unpin(rel)
 		}
 		a.saveState()

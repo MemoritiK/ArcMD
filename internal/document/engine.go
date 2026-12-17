@@ -732,13 +732,61 @@ func leadingHeadingPrefix(s string) (level, prefixBytes int, ok bool) {
 	return hashes, lead + hashes + 1, true
 }
 
+func canAutoformatKind(kind string) bool {
+	switch kind {
+	case "paragraph", "bullet", "numbered", "task", "quote", "heading":
+		return true
+	default:
+		return false
+	}
+}
+
+func needsAutoformatCheck(kind string, blockOffset int, text string) bool {
+	if !canAutoformatKind(kind) {
+		return false
+	}
+	if text == " " && blockOffset <= 10 {
+		return true
+	}
+	if blockOffset == 0 {
+		if _, _, ok := leadingHeadingPrefix(text); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func parseBlockAutoformatPrefix(prefix string) (kind string, level, listNum int, checked bool) {
+	switch prefix {
+	case "# ", "## ", "### ", "#### ", "##### ", "###### ":
+		return "heading", len(prefix) - 1, 0, false
+	case "- ", "* ", "+ ":
+		return "bullet", 0, 0, false
+	case "> ":
+		return "quote", 0, 0, false
+	case "[] ", "[ ] ", "【】 ", "【 】 ":
+		return "task", 0, 0, false
+	case "[x] ", "[X] ", "【x】 ", "【X】 ":
+		return "task", 0, 0, true
+	case "``` ":
+		return "code", 0, 0, false
+	case "$$ ":
+		return "math", 0, 0, false
+	default:
+		if n, ok := orderedListPrefix(prefix); ok {
+			return "numbered", 0, n, false
+		}
+		return "", 0, 0, false
+	}
+}
+
 func (e *Engine) autoformat(inserted string) {
 	if e.Anchor != e.Caret {
 		return
 	}
 	leaf := e.LeafAt(e.Caret)
 	b := leaf.Block
-	if b.Kind != "paragraph" && b.Kind != "bullet" && b.Kind != "heading" {
+	if !canAutoformatKind(b.Kind) {
 		return
 	}
 	var prefixUnits int
@@ -747,14 +795,12 @@ func (e *Engine) autoformat(inserted string) {
 		if prefixUnits <= 0 || prefixUnits > 11 {
 			return
 		}
-	} else if b.Kind == "paragraph" || b.Kind == "heading" {
+	} else {
 		_, prefBytes, ok := leadingHeadingPrefix(inserted)
 		if !ok || e.Caret-leaf.Start != Len(inserted) {
 			return
 		}
 		prefixUnits = Len(inserted[:prefBytes])
-	} else {
-		return
 	}
 	for _, r := range SliceRuns(b.Runs, 0, prefixUnits) {
 		if r.Style.Code || r.Style.Kbd || r.Style.Link != "" || !r.Image.IsZero() {
@@ -768,44 +814,25 @@ func (e *Engine) autoformat(inserted string) {
 		return
 	}
 	prefix := rawPrefix[lead:]
-	kind, level, listNum, checked := "", 0, 0, false
-	switch b.Kind {
-	case "bullet":
-		switch prefix {
-		case "[] ", "[ ] ":
-			kind = "task"
-		case "[x] ", "[X] ":
-			kind, checked = "task", true
-		}
-	case "heading":
-		switch prefix {
-		case "# ", "## ", "### ", "#### ", "##### ", "###### ":
-			kind, level = "heading", len(prefix)-1
-		}
-	default:
-		switch prefix {
-		case "# ", "## ", "### ", "#### ", "##### ", "###### ":
-			kind, level = "heading", len(prefix)-1
-		case "- ", "* ", "+ ":
-			kind = "bullet"
-		case "> ":
-			kind = "quote"
-		case "[] ", "[ ] ":
-			kind = "task"
-		case "[x] ", "[X] ":
-			kind, checked = "task", true
-		case "``` ":
-			kind = "code"
-		case "$$ ":
-			kind = "math"
-		default:
-			if n, ok := orderedListPrefix(prefix); ok {
-				kind, listNum = "numbered", n
-			}
-		}
-	}
+	kind, level, listNum, checked := parseBlockAutoformatPrefix(prefix)
 	if kind == "" {
 		return
+	}
+	oldKind := b.Kind
+	switch oldKind {
+	case "heading":
+		// Keep literal numbered titles such as "1. 引言" inside headings.
+		if kind == "numbered" {
+			return
+		}
+	case "bullet", "numbered", "quote":
+		if kind == oldKind {
+			return
+		}
+	case "task":
+		if kind == "task" && checked == b.Checked {
+			return
+		}
 	}
 	rest := SliceRuns(b.Runs, prefixUnits, leaf.End-leaf.Start)
 	if kind == "code" || kind == "math" {
@@ -833,6 +860,13 @@ func (e *Engine) autoformat(inserted string) {
 	} else {
 		b.Comments = SliceComments(b.Comments, prefixUnits, leaf.End-leaf.Start)
 	}
+	if !AllowsBackground(kind) {
+		b.Background = ""
+	}
+	if oldKind != kind && !(isListKind(oldKind) && isListKind(kind)) {
+		b.Folded = false
+	}
+	b.RawSpacer = false
 	b.Kind, b.Level, b.Checked, b.Runs = kind, level, checked, rest
 	if kind == "numbered" {
 		if parent, idx := e.find(b.ID); parent != nil {
@@ -1813,9 +1847,11 @@ func (e *Engine) ResizeTable(rows bool, delta int) {
 			return
 		}
 		if rows {
-			if delta > 0 {
-				table.Children = append(table.Children, Table(1, len(table.Children[0].Children)).Children[0])
-			} else if len(table.Children) > 1 {
+			if delta > 0 && len(table.Children) > 0 {
+				line := Table(1, len(table.Children[0].Children)).Children[0]
+				inheritRowAlignment(table, len(table.Children)-1, line)
+				table.Children = append(table.Children, line)
+			} else if delta <= 0 && len(table.Children) > 1 {
 				table.Children = table.Children[:len(table.Children)-1]
 			}
 		} else {
@@ -1832,6 +1868,35 @@ func (e *Engine) ResizeTable(rows bool, delta int) {
 	})
 }
 
+func tableCellAnchor(table *Block, row, col int) *Block {
+	if table == nil || row < 0 || row >= len(table.Children) || col < 0 || col >= len(table.Children[row].Children) {
+		return nil
+	}
+	for r := 0; r <= row; r++ {
+		tr := table.Children[r]
+		for c := 0; c <= col && c < len(tr.Children); c++ {
+			cell := tr.Children[c]
+			cols, rows := Span(cell)
+			if r <= row && row < r+rows && c <= col && col < c+cols {
+				return cell
+			}
+		}
+	}
+	return table.Children[row].Children[col]
+}
+
+func inheritRowAlignment(table *Block, refRow int, line *Block) {
+	if table == nil || refRow < 0 || refRow >= len(table.Children) || line == nil {
+		return
+	}
+	for ci, cell := range line.Children {
+		if src := tableCellAnchor(table, refRow, ci); src != nil {
+			cell.Align = src.Align
+			cell.VAlign = src.VAlign
+		}
+	}
+}
+
 // TableInsert adds an empty row (rows) or column to table id before line
 // at, which may be the count to append; the caret moves into the new line.
 func (e *Engine) TableInsert(id string, rows bool, at int) {
@@ -1842,13 +1907,18 @@ func (e *Engine) TableInsert(id string, rows bool, at int) {
 		}
 		table := (*parent)[index]
 		focus := ""
-		shiftSpans(table, rows, at, 1)
 		if rows {
+			if len(table.Children) == 0 {
+				return
+			}
 			at = max(0, min(at, len(table.Children)))
 			line := Table(1, len(table.Children[0].Children)).Children[0]
+			inheritRowAlignment(table, max(0, at-1), line)
+			shiftSpans(table, rows, at, 1)
 			table.Children = append(table.Children[:at:at], append([]*Block{line}, table.Children[at:]...)...)
 			focus = line.Children[0].ID
 		} else {
+			shiftSpans(table, rows, at, 1)
 			at = max(0, min(at, len(table.Children[0].Children)))
 			for i, row := range table.Children {
 				cell := NewBlock("cell", "")

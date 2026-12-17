@@ -112,12 +112,15 @@ type Prefs struct {
 	// the system.
 	Language string `json:"language,omitempty"`
 	// Font is the legacy body typeface preset. FontFamily overrides it with
-	// an installed or imported family. CodeFontFamily is shared by Markdown
-	// source and code, with monospace as its default. UIFontFamily sets the
-	// application chrome and controls without affecting document prose.
-	UIFontFamily   string `json:"uiFontFamily,omitempty"`
-	FontFamily     string `json:"fontFamily,omitempty"`
-	CodeFontFamily string `json:"codeFontFamily,omitempty"`
+	// an installed or imported family. LatinFontFamily optionally precedes
+	// FontFamily for Latin letters and digits when left non-empty. CodeFontFamily
+	// is shared by Markdown source and code, with monospace as its default.
+	// UIFontFamily sets the application chrome and controls without affecting
+	// document prose.
+	UIFontFamily    string `json:"uiFontFamily,omitempty"`
+	FontFamily      string `json:"fontFamily,omitempty"`
+	LatinFontFamily string `json:"latinFontFamily,omitempty"`
+	CodeFontFamily  string `json:"codeFontFamily,omitempty"`
 	// Font is one of Fonts ("" the system's);
 	// Page the text column's width, one of Pages ("" the standard 820);
 	// SidebarDensity the sidebar file tree row density, one of SidebarDensities
@@ -156,6 +159,7 @@ type Prefs struct {
 	// Minimap shows a scaled overview of the document at the editor's right
 	// edge, with a viewport thumb for navigation.
 	Minimap            bool `json:"minimap,omitempty"`
+	HideBacklinks      bool `json:"hideBacklinks,omitempty"`
 	MindMapBothSides   bool `json:"mindMapBothSides,omitempty"`
 	MindMapOpen        bool `json:"mindMapOpen,omitempty"`
 	SourceSplit        bool `json:"sourceSplit,omitempty"`
@@ -196,6 +200,13 @@ type Prefs struct {
 	PetPosY      float32 `json:"petPosY,omitempty"`
 	// HideTrayIcon hides the system tray icon on Linux and Windows.
 	HideTrayIcon bool `json:"hideTrayIcon,omitempty"`
+	// ExternalRemember persists externally opened files in the built-in External
+	// Space across restarts. When false (default), external files open in
+	// temporary mode and are omitted from spaces.json unless explicitly kept.
+	ExternalRemember bool `json:"externalRemember,omitempty"`
+	// ExternalSiblingFolder shows a temporary folder tree of supported documents
+	// in the same directory when opening an external file.
+	ExternalSiblingFolder bool `json:"externalSiblingFolder,omitempty"`
 	// CloseBehavior controls what closing the main window does on Linux and
 	// Windows: "" or "tray" hides to the system tray (when the tray icon is
 	// shown), while "quit" exits immediately.
@@ -453,7 +464,14 @@ func (p *Prefs) UIFamily() string {
 // BodyFamily is the family list body text is set in, "" for the system's.
 func (p *Prefs) BodyFamily() string {
 	if p.FontFamily != "" {
-		return FontFamilyList(p.FontFamily, "system-ui")
+		return FontFamilyChain("system-ui", p.LatinFontFamily, p.FontFamily)
+	}
+	if p.LatinFontFamily != "" {
+		fallback := fontFamilies[p.Font]
+		if fallback == "" {
+			fallback = "system-ui"
+		}
+		return FontFamilyChain(fallback, p.LatinFontFamily)
 	}
 	return fontFamilies[p.Font]
 }
@@ -465,9 +483,7 @@ func (p *Prefs) CodeFamily() string {
 	return "monospace"
 }
 
-// FontFamilyList quotes a single family and preserves the system's fallback
-// for scripts the selected font does not cover.
-func FontFamilyList(family, fallback string) string {
+func quoteFontFamily(family string) string {
 	family = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return -1
@@ -476,9 +492,38 @@ func FontFamilyList(family, fallback string) string {
 	}, family)
 	family = strings.TrimSpace(family)
 	if family == "" {
-		return fallback
+		return ""
 	}
-	return `"` + strings.ReplaceAll(strings.ReplaceAll(family, `\`, `\\`), `"`, `\"`) + `", ` + fallback
+	return `"` + strings.ReplaceAll(strings.ReplaceAll(family, `\`, `\\`), `"`, `\"`) + `"`
+}
+
+// FontFamilyChain quotes each non-empty family in order, deduplicates case-insensitively,
+// and appends the fallback list.
+func FontFamilyChain(fallback string, families ...string) string {
+	parts := make([]string, 0, len(families)+1)
+	seen := make(map[string]struct{}, len(families))
+	for _, family := range families {
+		quoted := quoteFontFamily(family)
+		if quoted == "" {
+			continue
+		}
+		key := strings.ToLower(quoted)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		parts = append(parts, quoted)
+	}
+	if fallback = strings.TrimSpace(fallback); fallback != "" {
+		parts = append(parts, fallback)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// FontFamilyList quotes a single family and preserves the system's fallback
+// for scripts the selected font does not cover.
+func FontFamilyList(family, fallback string) string {
+	return FontFamilyChain(fallback, family)
 }
 
 func cleanFontFamily(name string) string {
@@ -620,6 +665,7 @@ func (p *Prefs) normalize() {
 	}
 	p.UIFontFamily = cleanFontFamily(p.UIFontFamily)
 	p.FontFamily = cleanFontFamily(p.FontFamily)
+	p.LatinFontFamily = cleanFontFamily(p.LatinFontFamily)
 	p.CodeFontFamily = cleanFontFamily(p.CodeFontFamily)
 	if p.Page != "narrow" && p.Page != "wide" && p.Page != "full" {
 		p.Page = ""

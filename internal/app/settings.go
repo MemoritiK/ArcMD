@@ -1079,6 +1079,8 @@ func (a *App) settingsAppearance(pal settingsLook) {
 	settingsDivider(pal)
 	a.settingsFontPicker(pal, fontSlotBody)
 	settingsDivider(pal)
+	a.settingsFontPicker(pal, fontSlotBodyLatin)
+	settingsDivider(pal)
 	a.settingsFontPicker(pal, fontSlotCode)
 	settingsDivider(pal)
 	a.settingsImportedFonts(pal)
@@ -1094,6 +1096,11 @@ func (a *App) settingsAppearance(pal settingsLook) {
 	settingsToggleRow(pal, "minimap", i18n.T("文档小地图"),
 		i18n.T("在编辑器右侧显示整篇文档的缩略图与当前阅读位置；点击或拖动可快速跳转。"),
 		&a.prefs.Minimap, a.savePrefs)
+	settingsDivider(pal)
+	showBacklinks := !a.prefs.HideBacklinks
+	settingsToggleRow(pal, "backlinks", i18n.T("底部反向链接"),
+		i18n.T("在文档底部显示链接到当前文档的反向链接；隐藏后不影响底部标签显示。"),
+		&showBacklinks, a.toggleBacklinks)
 	settingsDivider(pal)
 
 	stepperRow := func(key, label string, value, stepSize, lo, hi float32, set func(float32)) {
@@ -1169,12 +1176,13 @@ func (a *App) settingsAppearance(pal settingsLook) {
 	ui.Row().Style(style.Padding(14, 0, 2, 0), style.Align(style.Center)).Children(func() {
 		settingsBtn(pal, "appearance-reset", i18n.T("恢复默认外观"), sbtnSecondary, false).OnClick(func() {
 			a.prefs.FontSize, a.prefs.LineHeight, a.prefs.Font, a.prefs.Page, a.prefs.SidebarDensity, a.prefs.PaperPreset = 0, 0, "", "", "", ""
-			a.prefs.UIFontFamily, a.prefs.FontFamily, a.prefs.CodeFontFamily = "", "", ""
+			a.prefs.UIFontFamily, a.prefs.FontFamily, a.prefs.LatinFontFamily, a.prefs.CodeFontFamily = "", "", "", ""
 			a.prefs.AssistantFontSize = 0
 			a.prefs.PreferPresetPaper = a.hasCustomPaper()
 			a.prefs.OutlineDensity, a.prefs.OutlinePosition, a.prefs.OutlineWidth = "", "", 0
 			a.prefs.SidebarWidth = 0
 			a.prefs.Minimap = false
+			a.prefs.HideBacklinks = false
 			a.styleCfg.mergedValid = false
 			a.pageWidthBeforeFull = ""
 			a.savePrefs()
@@ -1252,7 +1260,7 @@ func (a *App) settingsSpacesKey() string {
 		offline := !sp.IsExternal() && ((isActive && a.treeErr != nil) || a.settingsSpaceOffline[sp.ID])
 		fmt.Fprintf(&b, "%s|%s|%s|%s|%s|%v|%v|%v;", sp.ID, sp.Name, sp.Root, sp.Icon, sp.Symbol, isActive, sp.ExternalHistory, offline)
 	}
-	fmt.Fprintf(&b, "|%v|%d", a.look.systemDark, a.regularSpaceCount())
+	fmt.Fprintf(&b, "|%v|%d|%v|%v", a.look.systemDark, a.regularSpaceCount(), a.prefs.ExternalRemember, a.prefs.ExternalSiblingFolder)
 	return b.String()
 }
 
@@ -1335,6 +1343,14 @@ func (a *App) settingsSpaces(pal settingsLook) {
 			})
 		})
 	}
+	settingsSection(pal, i18n.T("外部文件"), "")
+	settingsToggleRow(pal, "external-remember", i18n.T("打开外部文件时自动记入外部空间"),
+		i18n.T("关闭时默认以临时方式打开外部文件，关闭或退出后不会留在外部空间。"),
+		&a.prefs.ExternalRemember, a.savePrefs)
+	settingsDivider(pal)
+	settingsToggleRow(pal, "external-sibling-folder", i18n.T("打开外部文件时显示同目录文档"),
+		i18n.T("在侧栏临时浏览所在文件夹及子目录中受支持的文档；未打开的文件不会加入外部空间或索引。"),
+		&a.prefs.ExternalSiblingFolder, a.applyExternalFolderPreference)
 }
 
 // settingsUpdates is the general tab's updates: whether ArcMD downloads

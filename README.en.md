@@ -6,7 +6,7 @@
 
 [简体中文](README.md) · English · [Website](https://arcmd.wl.do/en/) · [CLI Docs](https://arcmd.wl.do/en/cli/) · [Roadmap](https://github.com/Ciao1019/ArcMD/issues/80)
 
-<a href="mygo.json"><img src="https://img.shields.io/badge/version-0.9.3-F21158" alt="Version 0.9.3"></a>
+<a href="mygo.json"><img src="https://img.shields.io/badge/version-0.9.4-F21158" alt="Version 0.9.4"></a>
 <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Android-F25F11" alt="macOS, Windows, Linux and Android">
 <a href="https://github.com/egoist/mygo"><img src="https://img.shields.io/badge/built%20with-Go%20%2B%20MyGo-00ADD8?logo=go&amp;logoColor=white" alt="Built natively with Go and MyGo"></a>
 <a href=".github/workflows/build.yml"><img src="https://img.shields.io/badge/CI-GitHub%20Actions-2088ff?logo=githubactions&amp;logoColor=white" alt="CI workflow configuration"></a>
@@ -23,7 +23,7 @@
 <a href="https://github.com/Ciao1019/ArcMD/releases"><img src="docs/images/download-windows-en.svg" height="56" alt="Download ArcMD for Windows"></a>
 <a href="https://github.com/Ciao1019/ArcMD/releases"><img src="docs/images/download-linux-en.svg" height="56" alt="Download ArcMD for Linux"></a>
 
-<sub>Version 0.9.3 · <a href="https://github.com/Ciao1019/ArcMD/releases">All Releases</a> · <a href="docs/building.md">Build from Source</a> · <a href="docs/plugins.md">Plugins</a> · <a href="docs/architecture.md">Architecture</a></sub>
+<sub>Version 0.9.4 · <a href="https://github.com/Ciao1019/ArcMD/releases">All Releases</a> · <a href="docs/building.md">Build from Source</a> · <a href="docs/plugins.md">Plugins</a> · <a href="docs/architecture.md">Architecture</a></sub>
 
 </div>
 
@@ -34,6 +34,20 @@ https://github.com/user-attachments/assets/3054c150-eaed-4c51-ad8c-69cd7e30afee
 > **Tribute & Origin**
 >
 > When Arc entered maintenance mode, we couldn't let go of its vertical sidebar, vibrant Spaces, effortless Favorites, and calm breathing canvas — so we carried that craft into local Markdown with pure Go and [MyGo](https://github.com/egoist/mygo) Native UI. For everyone who believes software should have taste and touch.
+
+## Homebrew
+
+macOS desktop app (notarized native bundle; also symlinks the `arcmd` CLI):
+
+```sh
+brew install --cask ciao1019/tap/arcmd
+```
+
+Standalone CLI only (macOS & Linux; skip if you already installed the desktop cask above):
+
+```sh
+brew install ciao1019/tap/arcmd-cli
+```
 
 ## Performance
 
