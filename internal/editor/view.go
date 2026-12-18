@@ -230,6 +230,8 @@ type Editor struct {
 	fontRevision              uint64
 	pdfBodyFont, pdfCodeFont  bool
 	openLink                  func(string)
+	canRevealLink             func(string) bool
+	revealLink                func(string)
 	directLinks               bool
 	disableFind               bool
 	hideReadOnlyNotice        bool
@@ -425,39 +427,41 @@ type Editor struct {
 	loadRawImage      func(string) image.Image
 	ctxInlineImg      inlineImageContext
 
-	motion          motionState
-	dragStartY      float32
-	dragX, dragY    float32
-	dragActive      bool
-	imgDrag         imageDragState
-	handleImageDrop imageDropTarget
-	inlineMath      inlineMathEdit
-	inlineValidBox  tex.Box
-	inlineValidID   string
-	inlinePopRect   ui.Rect
-	inlinePopSource ui.Rect
-	inlinePopLayout *textlayout.TextLayout
-	inlinePopStart  int
-	inlinePopLen    int
-	inlineScroll    inlineSourceScroll
-	smartBack       smartRollback
-	mathFence       mathFenceRollback
-	tableDrag       tableRowDrag
-	tableColDrag    tableColDrag
-	resizeMoved     bool
-	scrollGlide     scrollGlideState
-	unfoldPending   bool
-	taskAnim        map[string]time.Time
-	imageEnters     map[string]imageEnterEntry
-	captionedImages map[string]bool
-	inImageRow      bool
-	imageRowID      string
-	imageRowCol     int
-	imageRowCount   int
-	scrollBounds    ui.Rect
-	surfaceReserve  float32
-	uiTextCache     map[uiTextCacheKey]*textlayout.TextLayout
-	codeLineStarts  map[string]cachedCodeLines
+	motion            motionState
+	dragStartY        float32
+	dragX, dragY      float32
+	dragActive        bool
+	imgDrag           imageDragState
+	handleImageDrop   imageDropTarget
+	inlineMath        inlineMathEdit
+	inlineValidBox    tex.Box
+	inlineValidID     string
+	inlinePopRect     ui.Rect
+	inlinePopSource   ui.Rect
+	inlinePopLayout   *textlayout.TextLayout
+	inlinePopStart    int
+	inlinePopLen      int
+	inlineScroll      inlineSourceScroll
+	smartBack         smartRollback
+	filledInline      *inlineFill
+	mathFence         mathFenceRollback
+	tableDrag         tableRowDrag
+	tableColDrag      tableColDrag
+	resizeMoved       bool
+	scrollGlide       scrollGlideState
+	unfoldPending     bool
+	taskAnim          map[string]time.Time
+	imageEnters       map[string]imageEnterEntry
+	captionedImages   map[string]bool
+	hideImageCaptions bool
+	inImageRow        bool
+	imageRowID        string
+	imageRowCol       int
+	imageRowCount     int
+	scrollBounds      ui.Rect
+	surfaceReserve    float32
+	uiTextCache       map[uiTextCacheKey]*textlayout.TextLayout
+	codeLineStarts    map[string]cachedCodeLines
 }
 
 type row struct {
@@ -830,6 +834,9 @@ type Options struct {
 	// OnZoom, when set, receives updated zoom values from ⌘/Ctrl+wheel and trackpad pinch.
 	Zoom   float32
 	OnZoom func(float32)
+	// OnVirtualWheel runs when a virtual page consumes a mouse wheel event
+	// before it can reach an enclosing scroll handler.
+	OnVirtualWheel func()
 	// OnActivity, when set, receives lightweight typing/enter/delete signals.
 	OnActivity func(InputActivity)
 	// Column is the text column's width, 0 for 820. FullWidth spans the full
@@ -886,6 +893,10 @@ type Options struct {
 	// Page are the page's colors beyond Theme; empty ones follow Theme.
 	Page     Page
 	OpenLink func(string)
+	// CanRevealLink reports whether url is a local attachment link the host
+	// can show in the file manager; RevealLink shows it.
+	CanRevealLink func(url string) bool
+	RevealLink    func(url string)
 	// OpenWiki opens the document a [[link]] names, ⌘-clicked; OpenTag
 	// shows the documents of a #tag. WikiSuggest lists the documents to
 	// complete a [[link]] being typed with, by what is typed of its name.
@@ -1140,12 +1151,18 @@ func (e *Editor) ReplaceText(r *ui.TextInputRange, text string) {
 			text = e.spaced(text, e.Caret)
 		}
 	}
+	e.continueInlineFill(r, text == "")
+	typedCloser := strings.HasSuffix(text, ")") && e.caretCommit(r)
 	if !e.skipNoteSectionCloser(r, text) && !e.pairInput(r, text) {
 		e.Buffer.ReplaceText(r, text)
 	}
 	if strings.HasSuffix(text, ")") {
 		e.compileTypedImage(e.Caret)
+		if typedCloser {
+			e.compileTypedLink()
+		}
 	}
+	e.advanceInlineFill()
 	e.promoteNoteSection()
 	e.reveal, e.vertical = true, false
 	leaf := e.Engine.LeafAt(e.Caret)
@@ -1176,6 +1193,7 @@ func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.Te
 	// The IME edits the visible preedit range before it commits. Keep a
 	// surrounding auto-pair at its new offsets during each replacement.
 	trackPairs := len(e.pairs) > 0 && e.pairRevision == e.Revision()
+	cancelAtCaret := text == "" && r == nil && e.mark != nil && e.markAtCaret
 	if trackPairs {
 		if _, ok := e.pendingImagePair(); ok && !e.Composing() {
 			// Capture the committed path before the IME displays its preedit.
@@ -1191,7 +1209,7 @@ func (e *Editor) SetMarkedText(r *ui.TextInputRange, text string, selected ui.Te
 		e.shiftPairs(target, document.Len(text))
 	}
 	e.Buffer.SetMarkedText(r, text, selected)
-	if trackPairs && e.Composing() {
+	if trackPairs && (e.Composing() || cancelAtCaret) {
 		e.pairRevision = e.Revision()
 	}
 	e.reveal = true
@@ -1256,6 +1274,7 @@ func View(e *Editor, o Options) ui.Element {
 			e.openReveal = openReveal{checked: true, pending: o.DrawAnnotations && hasAnnotations(e.Doc.Blocks)}
 		}
 		e.openWiki, e.openTag, e.openLink = o.OpenWiki, o.OpenTag, o.OpenLink
+		e.canRevealLink, e.revealLink = o.CanRevealLink, o.RevealLink
 		e.directLinks, e.disableFind, e.hideReadOnlyNotice, e.hideFrontmatter = o.DirectLinks, o.DisableFind, o.HideReadOnlyNotice, o.HideFrontmatter
 		e.readOnlyNotice = o.ReadOnlyNotice
 		e.loadWhiteboard = o.LoadWhiteboard
@@ -1524,6 +1543,9 @@ func View(e *Editor, o Options) ui.Element {
 					}
 					handled := e.input(ev, services.Clipboard().Text, services.WriteClipboard, o.OpenLink)
 					if !handled && ev.Kind == canvasinput.Scroll && e.scrollVirtualPage(ev) {
+						if o.OnVirtualWheel != nil {
+							o.OnVirtualWheel()
+						}
 						return true
 					}
 					if handled {

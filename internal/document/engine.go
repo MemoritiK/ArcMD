@@ -15,7 +15,7 @@ type Snapshot struct {
 // Engine applies structural changes atomically and owns one history for every
 // paragraph, table cell and column. Snapshots never alias mutable documents.
 type Engine struct {
-	ReadOnly             bool // Session reading lock; does not change the stored document.
+	ReadOnly             bool // The host manages this lock separately from the stored document.
 	depth                int
 	Doc                  *Document
 	Anchor, Caret        int
@@ -1693,7 +1693,13 @@ func (e *Engine) ContinueListNumbering(id string) {
 }
 
 func (e *Engine) Align(align string) {
-	e.Edit(func() { e.LeafAt(e.Caret).Block.Align = align })
+	e.Edit(func() {
+		b := e.LeafAt(e.Caret).Block
+		if b.Kind == "image" && align == "left" {
+			align = ""
+		}
+		b.Align = align
+	})
 }
 
 func isWhiteboardBlockLang(b *Block) bool {

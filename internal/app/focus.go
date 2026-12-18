@@ -478,6 +478,17 @@ func b2f(b bool) float32 {
 // editor's configuration without unmounting its native input client.
 func (a *App) documentEditor(d *document, width float32, focus bool) {
 	editor.View(d.ed, a.editorOptionsFor(width, focus, d))
+	if pos := d.sourceReturn; pos != nil && pos.anchor.BlockID == "" {
+		// Pending reveals take effect during the first rich layout.
+		ui.Current().After(0, func() {
+			if !d.source && d.sourceReturn == pos {
+				pos.anchor = d.ed.SourceAnchor()
+				y, _ := d.ed.AnchorContentY(pos.anchor)
+				pos.richOffset = y - d.ed.Scroll.Y()
+				pos.version = d.ed.Version()
+			}
+		})
+	}
 	type editorConfig struct {
 		menuAccent               s.Color
 		options, bookmarks       uint64
@@ -558,7 +569,7 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 	hasDB := false
 	if d != nil {
 		docTitle = d.title()
-		store, _, _, _ := a.owningDatabaseFor(d)
+		store, _, _ := a.owningDatabaseFor(d)
 		hasDB = store != nil
 	}
 	var htmlWVFn func(url, slot string, scrollToContainer bool) editor.HTMLWebView
@@ -647,6 +658,8 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		CanTrashImage:         func(url string) bool { _, _, ok := a.canSafelyMutateSpaceImage(d, url); return ok },
 		TrashImageFile:        func(url string) bool { return a.trashImageFile(d, url) },
 		OpenLink:              func(url string) { a.navigateInPane(d, func() { a.followLink(url) }) },
+		CanRevealLink:         func(url string) bool { return a.canRevealAttachment(d, url) },
+		RevealLink:            func(url string) { a.revealImage(d, url) },
 		OpenWiki:              func(name string) { a.navigateInPane(d, func() { a.openWiki(name) }) },
 		OpenTag:               func(tag string) { run(func() { a.openTag(tag) }) },
 		PreviewWiki:           func(name string) editor.WikiPreview { return a.previewWikiFor(d, name) },

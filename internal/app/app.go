@@ -303,6 +303,8 @@ type App struct {
 	// saveImageDialog and openExternal substitute for native dialogs/shells in tests.
 	saveImageDialog func(defaultName string, done func(string))
 	openExternal    func(target string)
+	// openPath substitutes for opening a local file in its default application.
+	openPath func(target string)
 	// revealFile substitutes for the platform file manager in image tests.
 	revealFile func(path string)
 	// notices are messages for the user, shown as toasts by the next frame.
@@ -1543,7 +1545,7 @@ func (a *App) showIn(sp *space.Space, rel string, shown ...func(*document)) bool
 			} else {
 				replacement.ed.Scroll = resident.ed.Scroll
 				if resident.source {
-					replacement.previewScroll = resident.previewScroll
+					replacement.previewScroll.SetY(resident.previewScroll.Y())
 				}
 			}
 			a.replaceReferences(resident, replacement)
